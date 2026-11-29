@@ -48,7 +48,7 @@ def parse_record(f):
 def ssh_command(row):
     if not row["consent"] or not row["host"]:return "Remote support not authorized / configured"
     args=["ssh","-o","StrictHostKeyChecking=yes","-p",str(row["ssh_port"])]
-    if row["key_alias"]:args+=["-i",str(Path.home()/".ssh"/row["key_alias"])]
+    if row["key_alias"]:args+=["-i","~/.ssh/"+row["key_alias"]]
     return shlex.join(args+[row["ssh_user"]+"@"+row["host"]])
 def queue(db,release):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}",release):raise ValueError("Invalid release identifier")
@@ -132,5 +132,7 @@ def main():
     AUTH=b"Basic "+b64encode(("admin:"+p.read_text().strip()).encode())
     with connect():pass
     print("Fleet console:",ORIGIN,"Password file:",p,flush=True)
-    http.server.ThreadingHTTPServer(("127.0.0.1",PORT),Handler).serve_forever()
+    bind=os.environ.get("JOBBI_FLEET_BIND","127.0.0.1")
+    if bind not in ("127.0.0.1","0.0.0.0"):raise SystemExit("Invalid bind address")
+    http.server.ThreadingHTTPServer((bind,PORT),Handler).serve_forever()
 if __name__=="__main__":main()

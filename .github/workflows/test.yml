@@ -11,3 +11,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest -v
+    - run: docker compose config --quiet
+      env:
+        FLEET_UID: 1000
+        FLEET_GID: 1000
+        FLEET_DATA: /tmp/jobbi-fleet-ci
+    - run: |
+        install -d -m 700 /tmp/jobbi-fleet-ci
+        export FLEET_UID=$(id -u) FLEET_GID=$(id -g) FLEET_DATA=/tmp/jobbi-fleet-ci
+        docker compose up -d --build --wait
+        password=$(cat /tmp/jobbi-fleet-ci/admin-password)
+        test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8795/)" = 401
+        curl -fsS -u "admin:$password" http://127.0.0.1:8795/ | grep -q 'JobbiSoft Fleet'
+        docker compose down
