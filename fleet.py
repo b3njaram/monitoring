@@ -9,6 +9,14 @@ import device_health
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
 ORIGIN=f"http://127.0.0.1:{PORT}"
+def allowed_origins(extra=""):
+    origins={f"127.0.0.1:{PORT}":ORIGIN}
+    if extra:
+        if not re.fullmatch(r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}ts\.net:8795",extra):
+            raise ValueError("Require exact private Tailscale HTTPS origin on port 8795")
+        origins[extra.removeprefix("https://")]=extra
+    return origins
+ORIGINS=allowed_origins(os.environ.get("JOBBI_FLEET_HTTPS_ORIGIN",""))
 CSRF=secrets.token_urlsafe(32)
 SERVICES=("Jobbi Music","StreamHub","Immich","Nextcloud","Vikunja","Uptime Kuma","Vaultwarden","Soulseek","Invidious","Pi-hole","Prowlarr","Tailscale")
 def connect():
@@ -91,10 +99,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,code,data="",headers=()):
         raw=data.encode();self.send_response(code)
-        for k,v in [("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","no-referrer"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
+        for k,v in [("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","same-origin"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
         self.end_headers();self.wfile.write(raw)
     def allowed(self):
-        if self.headers.get_all("Host")!=[f"127.0.0.1:{PORT}"]:self.send(403);return False
+        hosts=self.headers.get_all("Host",[])
+        if len(hosts)!=1 or hosts[0] not in ORIGINS:self.send(403);return False
+        self.expected_origin=ORIGINS[hosts[0]]
         supplied=self.headers.get("Authorization","")
         if not hmac.compare_digest(supplied.encode(),AUTH):
             self.send(401,"Authentication required",[("WWW-Authenticate",'Basic realm="JobbiSoft Fleet", charset="UTF-8"')]);return False
@@ -105,7 +115,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with connect() as db:self.send(200,page(db))
     def do_POST(self):
         if not self.allowed():return
-        if self.headers.get_all("Origin")!=[ORIGIN] or self.headers.get("Transfer-Encoding"):self.send(403);return
+        if self.headers.get_all("Origin")!=[self.expected_origin] or self.headers.get("Transfer-Encoding"):self.send(403);return
         try:
             length=int(self.headers.get("Content-Length","0"))
             if not 0<length<=16000:raise ValueError()
@@ -141,7 +151,7 @@ def main():
     if p.is_symlink() or p.stat().st_mode & 0o077:raise SystemExit("Password file must be private")
     AUTH=b"Basic "+b64encode(("admin:"+p.read_text().strip()).encode())
     with connect():pass
-    print("Fleet console:",ORIGIN,"Password file:",p,flush=True)
+    print("Fleet console:",", ".join(ORIGINS.values()),"Password file:",p,flush=True)
     bind=os.environ.get("JOBBI_FLEET_BIND","127.0.0.1")
     if bind not in ("127.0.0.1","0.0.0.0"):raise SystemExit("Invalid bind address")
     http.server.ThreadingHTTPServer((bind,PORT),Handler).serve_forever()

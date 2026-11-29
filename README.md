@@ -44,3 +44,7 @@ After customer consent, issue a device-specific token on its registry card. Keep
 - Support sessions via separate per-device access grants (no persistent shared root password). Keep records of consent and access, independent of warranty expiration.
 - Signed immutable releases, explicit rollout approval, preflight disk/health/backup checks, canary batch, staged concurrency, post-update verification and rollback. Do not expose arbitrary shell execution or send commands from the browser. A plan is not an executed update.
 - Add operator audit history, support cases, alerts, customer contact preferences, data export/deletion, tests and production qualification. No warranty promises beyond the actual written agreement.
+
+## Direct private browser access (no SSH tunnel)
+
+Set `FLEET_HTTPS_ORIGIN=https://YOUR-HOST.YOUR-TAILNET.ts.net:8795` in the local `.env` file. Rebuild with `docker compose up -d --build fleet`. After checking existing Serve/Funnel routes and restricting access to your administrator devices, run `sudo tailscale serve --bg --https=8795 http://127.0.0.1:8795`. Browse to the exact configured HTTPS origin. The app still requires its own password, rejects unapproved Host values and checks that POST Origin matches the specific Host. The Docker port remains on loopback. Never use Funnel or public forwarding. To remove just this route, run `sudo tailscale serve --https=8795 off`.
