@@ -23,3 +23,24 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+  receiver:
+    profiles: ["reporting"]
+    build: .
+    command: ["python","/app/receiver.py"]
+    user: "${FLEET_UID:-1000}:${FLEET_GID:-1000}"
+    ports:
+      - "127.0.0.1:8796:8796"
+    volumes:
+      - type: bind
+        source: ${FLEET_DATA:?Set FLEET_DATA to an existing private directory}
+        target: /data
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    pids_limit: 64
+    mem_limit: 128m

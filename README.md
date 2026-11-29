@@ -34,9 +34,13 @@ The SSH command shown for a customer is for your technician terminal, not the co
 - Plan one release across authorized appliances with active support. Deduplicated planned entries; revoking consent cancels planned work. There is no remote command execution.
 - Local password authentication, exact loopback Host and Origin checks, CSRF token and HTML escaping.
 
+## Optional cross-network health reporting
+
+After customer consent, issue a device-specific token on its registry card. Keep it private. On the owner host run `docker compose --profile reporting up -d --build`. The separate receiver exposes only a write endpoint, on host loopback port 8796. Check existing `tailscale serve status` and Funnel status. If port 17993 is unused and approved, use `sudo tailscale serve --bg --https=17993 http://127.0.0.1:8796` on the owner host. Restrict that private listener to authorized customer devices in your tailnet policy; never expose the admin UI or enable Funnel. From the customer appliance use its existing AIO `scripts/health-reporting.py INSTANCE enable --url https://OWNER.ts.net:17993/v1/health --appliance-id ID --apply`, enter the generated token at its hidden prompt, then test `scripts/health-reporting.py INSTANCE send`. Use the reviewed AIO reporting timer for periodic delivery. Tokens expire in 90 days and can be revoked independently of SSH consent. No report is a proof of live uptime; stale reports are labeled. Verify private routing and customer approval before production use.
+
 ## Next release gates
 
-- Customer-approved outbound reporting agent, separate device identity and revocable enrollment; last seen, disk/RAID/temperature, services, backup and update telemetry.
+- Qualify the existing outbound AIO reporting agent against the new receiver from a separate tailnet device; extend measurements to per-service state and CPU/RAM. No customer device may see the admin interface.
 - Support sessions via separate per-device access grants (no persistent shared root password). Keep records of consent and access, independent of warranty expiration.
 - Signed immutable releases, explicit rollout approval, preflight disk/health/backup checks, canary batch, staged concurrency, post-update verification and rollback. Do not expose arbitrary shell execution or send commands from the browser. A plan is not an executed update.
 - Add operator audit history, support cases, alerts, customer contact preferences, data export/deletion, tests and production qualification. No warranty promises beyond the actual written agreement.

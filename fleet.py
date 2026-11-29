@@ -4,6 +4,7 @@ import calendar, datetime as dt, hashlib, hmac, html, http.server, os, re, secre
 from pathlib import Path
 from urllib.parse import parse_qs
 from base64 import b64encode
+import device_health
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -23,6 +24,7 @@ def connect():
     db.execute("""CREATE TABLE IF NOT EXISTS rollout(
     id INTEGER PRIMARY KEY, appliance INTEGER NOT NULL, release TEXT NOT NULL,
     status TEXT NOT NULL, created TEXT NOT NULL, UNIQUE(appliance,release))""")
+    device_health.schema(db)
     return db
 def add_months(day,n):
     year,month=divmod(day.year*12+day.month-1+n,12)
@@ -78,7 +80,8 @@ def page(db):
     for r in rows:
         s,sd=remaining(r["sold"],r["support"]);w,wd=remaining(r["sold"],r["warranty"])
         def term(end,days):return f"{end} ({days} days remaining)" if days>=0 else f"{end} (expired {-days} days ago)"
-        parts.append(f'<article><h2>{esc(r["client"])}</h2><p>{esc(r["location"])} · {esc(r["serial"])} · Sold {esc(r["sold"])}</p><p>Free service: {term(s,sd)}<br>Warranty: {term(w,wd)}<br>Release: {esc(r["release"] or "Unknown")}<br>Last verified backup (manual): {esc(r["last_backup"] or "Unknown")}</p><p>{esc(r["services"])}</p><code>{esc(ssh_command(r))}</code><small>Run in your own terminal; verify the enrolled host key independently.</small><details><summary>Edit record</summary>{edit(r)}</details></article>')
+        report=db.execute('SELECT * FROM device_health WHERE appliance=?',(r['id'],)).fetchone()
+        parts.append(f'<article><h2>{esc(r["client"])}</h2><p>{esc(r["location"])} · {esc(r["serial"])} · Sold {esc(r["sold"])}</p><p>Free service: {term(s,sd)}<br>Warranty: {term(w,wd)}<br>Release: {esc(r["release"] or "Unknown")}<br>Last verified backup (manual): {esc(r["last_backup"] or "Unknown")}</p><p>{esc(r["services"])}</p><code>{esc(ssh_command(r))}</code><small>Run in your own terminal; verify the enrolled host key independently.</small><details><summary>Edit record</summary>{edit(r)}</details><p>{esc(device_health.summary(report))}</p><form method="post" action="/reporting">{form_token()}<input type="hidden" name="id" value="{r["id"]}"><label><input type="checkbox" name="health_consent" value="yes">Customer explicitly authorizes health reporting</label><button name="action" value="issue">Issue / rotate reporting token</button><button name="action" value="revoke">Revoke reporting</button></form></article>')
     parts.append('<section><h2>Fleet rollout planner</h2><p>Queue an approved release for all authorized appliances under active support. Planning only: no SSH execution, deployment, or automatic status claims.</p><form method="post" action="/queue">'+form_token()+field("release","Approved release tag")+'<button>Plan update for eligible appliances</button></form>')
     for r in db.execute("SELECT rollout.*,appliances.client FROM rollout JOIN appliances ON appliances.id=rollout.appliance ORDER BY rollout.id DESC"):
         parts.append(f'<p>{esc(r["client"])} · {esc(r["release"])} · {esc(r["status"])}</p>')
@@ -117,6 +120,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         db.execute("UPDATE appliances SET "+",".join(c+"=?" for c in cols.split(","))+" WHERE id=?",(*values,int(rid)))
                         if not values[14]:db.execute("UPDATE rollout SET status='cancelled' WHERE appliance=? AND status='planned'",(int(rid),))
                     else:db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",values)
+                elif self.path=="/reporting":
+                    rid=int(f.get("id",[""])[0]);action=f.get("action",[""])[0]
+                    if action=="revoke":device_health.revoke(db,rid)
+                    elif action=="issue" and f.get("health_consent")==["yes"]:
+                        token=device_health.issue(db,rid);db.commit()
+                        self.send(200,"<h1>Private reporting credential</h1><p>Appliance ID: "+str(rid)+"</p><p>Copy once via a trusted channel; expires in 90 days.</p><pre>"+esc(token)+"</pre><a href=\"/\">Return</a>");return
+                    else:raise ValueError("Explicit consent required")
                 elif self.path=="/queue":queue(db,f.get("release",[""])[0])
                 else:self.send(404);return
             self.send(303,headers=[("Location","/")])

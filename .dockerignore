@@ -1,3 +1,5 @@
 *
 !fleet.py
 !Dockerfile
+!device_health.py
+!receiver.py
