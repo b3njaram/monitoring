@@ -48,3 +48,34 @@ After customer consent, issue a device-specific token on its registry card. Keep
 ## Direct private browser access (no SSH tunnel)
 
 Set `FLEET_HTTPS_ORIGIN=https://YOUR-HOST.YOUR-TAILNET.ts.net:8795` in the local `.env` file. Rebuild with `docker compose up -d --build fleet`. After checking existing Serve/Funnel routes and restricting access to your administrator devices, run `sudo tailscale serve --bg --https=8795 http://127.0.0.1:8795`. Browse to the exact configured HTTPS origin. The app still requires its own password, rejects unapproved Host values and checks that POST Origin matches the specific Host. The Docker port remains on loopback. Never use Funnel or public forwarding. To remove just this route, run `sudo tailscale serve --https=8795 off`.
+
+
+## Fleet discovery and responsive workspace
+
+The dashboard now has Overview, Appliances, Discovery, Rollouts, Settings and individual appliance pages. Discovery drafts have no invented customer name or sale date; fill these in before converting a draft into a registered appliance. Existing data remains in the same SQLite database.
+
+Run this on the admin Linux host (outside Docker):
+
+```bash
+cd ~/monitoring
+git pull --ff-only
+docker compose up -d --build
+bash install-discovery-worker.sh
+sudo loginctl enable-linger "$USER"
+```
+
+Only customer-authorized SSH aliases whose literal name starts with jobbi-client- are eligible. Example in the admin user's ~/.ssh/config:
+
+```sshconfig
+Host jobbi-client-example
+    HostName customer-device.customer-tailnet.ts.net
+    User jobbi
+    IdentityFile ~/.ssh/customer-example
+    IdentitiesOnly yes
+```
+
+Verify the actual host key out of band and establish noninteractive key-based SSH before running discovery. Do not bypass host-key validation. Aliases may also be explicitly listed in ~/.config/jobbi-fleet/discovery-hosts (one approved alias per line). The host worker runs the fixed read-only probe only after a Scan button request. It checks for an AIO release signature under /srv/jobbi-data and Docker service labels; no passwords, media files, or arbitrary remote commands are collected. A device with multiple releases or an unsupported installation path is deliberately not imported. The dashboard container has no SSH keys or Docker socket. The timer only processes explicit queued requests; it does not run continuous scans. Revoke access on the remote host and remove its alias when consent ends. A discovered device does not imply permission to administer it.
+
+Check worker status with systemctl --user status jobbi-fleet-discovery.timer and journalctl --user -u jobbi-fleet-discovery.service. Run python3 discover_host.py manually to process a queued request if systemd is not available. A scan can be refreshed from the Discovery page.
+
+Release planning is still separate from actual remote execution.
