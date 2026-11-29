@@ -1,0 +1,136 @@
+"""Server-rendered responsive Fleet workspace; no external assets."""
+import html, json, datetime as dt
+from urllib.parse import urlencode
+import discovery, device_health
+
+def e(x):return html.escape(str(x),quote=True)
+def url(view,**kw):return "/?"+urlencode({"view":view,**kw})
+def link(label,view,cls="secondary",**kw):return f'<a class="button {cls}" href="{e(url(view,**kw))}">{e(label)}</a>'
+def chip(label,tone="neutral"):return f'<span class="chip {tone}">{e(label)}</span>'
+def form_token(csrf):return f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+def field(k,label,v="",kind="text",required=False,hint=""):
+    return f'<label class="field"><span>{e(label)}</span><input name="{e(k)}" type="{kind}" value="{e(v)}" {"required" if required else ""}>{("<small>"+e(hint)+"</small>") if hint else ""}</label>'
+def post(csrf,path,label,fields=None,cls="secondary"):
+    hidden="".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k,v in (fields or {}).items())
+    return f'<form class="inline" method="post" action="{path}">{form_token(csrf)}{hidden}<button class="{cls}">{e(label)}</button></form>'
+def health(row):
+    if not row:return None,"Not enrolled","neutral"
+    try:
+        if dt.datetime.fromisoformat(row["expires"])<=device_health.now():return None,"Credential expired","warning"
+        if not row["report"]:return None,"Awaiting report","neutral"
+        r=json.loads(row["report"])
+        if device_health.now()-dt.datetime.fromisoformat(r["at"])>dt.timedelta(hours=1):return r,"Stale report","warning"
+        if (r.get("alerts") or 0)>0 or r.get("backup") in ("stale","review","mount_unavailable") or r.get("raid") in ("degraded","review"):return r,"Needs attention","warning"
+        return r,"Recent report","good"
+    except (ValueError,TypeError,KeyError):return None,"Unknown","neutral"
+def metric(label,value,detail=""):
+    return f'<div class="metric"><small>{e(label)}</small><strong>{e(value)}</strong><span>{e(detail)}</span></div>'
+def term(remaining,r,k):
+    end,n=remaining(r["sold"],r[k])
+    return f"{n} days left" if n>=0 else f"Expired {-n} days ago",str(end),n
+def form(db,csrf,services,row=None,draft=None):
+    defaults=discovery.settings(db)
+    def get(k,d=""):
+        if row:return row[k]
+        if draft:
+            mapping={"host":"alias","release":"release","services":"services"}
+            if k in mapping:return draft[mapping[k]]
+        return d
+    a=[f'<form method="post" action="/save" class="editor">{form_token(csrf)}<input type="hidden" name="id" value="{e(get("id"))}"><input type="hidden" name="draft_alias" value="{e(draft["alias"] if draft else "")}">']
+    groups=[
+        ("01","Customer & appliance","Identify the customer and their hardware.",[("client","Client name","","text",True),("location","Location","","text",True),("contact","Contact","","text",False),("serial","Serial / asset ID","","text",False),("sold","Date sold",dt.date.today().isoformat() if not draft else "","date",True)]),
+        ("02","Remote access","Use a private DNS name or approved SSH alias. Never enter a password or private key.",[("host","Private SSH hostname / alias","","text",False),("ssh_user","SSH username","jobbi","text",True),("ssh_port","SSH port",22,"number",True),("key_alias","Local SSH key filename","","text",False)]),
+        ("03","Coverage & software","Set the actual agreement dates and current installed version.",[("support","Free service months",defaults["support"],"number",True),("warranty","Warranty months",defaults["warranty"],"number",True),("release","Installed release","","text",False),("last_backup","Last verified backup","","date",False)])]
+    for num,title,desc,fields in groups:
+        a.append(f'<fieldset><legend><span class="step">{num}</span> {e(title)}</legend><p class="muted">{e(desc)}</p><div class="fields">')
+        for k,label,d,kind,req in fields:a.append(field(k,label,get(k,d),kind,req))
+        if num=="02":a.append(f'<label class="consent wide"><input name="consent" type="checkbox" value="yes" {"checked" if get("consent") else ""}><span>Customer has explicitly authorized remote support and update planning.</span></label>')
+        a.append('</div></fieldset>')
+    a.append('<fieldset><legend><span class="step">04</span> Installed services</legend><p class="muted">Select the applications actually installed on this appliance.</p><div class="service-picker">')
+    for s in services:a.append(f'<label><input type="checkbox" name="services" value="{e(s)}" {"checked" if s in get("services").split(", ") else ""}><span>{e(s)}</span></label>')
+    a.append('</div><label class="field notes"><span>Support notes (no passwords)</span><textarea name="notes" rows="4">'+e(get("notes"))+'</textarea></label></fieldset>')
+    a.append('<div class="form-actions">'+link("Cancel","appliances")+'<button class="primary">Save appliance</button></div></form>')
+    return "".join(a)
+def card(r,report,remaining):
+    data,label,tone=health(report)
+    support,end,n=term(remaining,r,"support")
+    return f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(r["client"])}</h3><p>{e(r["location"])} · {e(r["serial"] or "No asset ID")}</p></div>{chip(label,tone)}</div><div class="card-facts"><div><small>Support</small><strong>{e(support)}</strong><span>{e(end)}</span></div><div><small>Release</small><strong>{e((data or {}).get("release",r["release"])[:12] or "Unknown")}</strong></div><div><small>Storage free</small><strong>{e(str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—")}</strong></div></div><div class="chips">{"".join(chip(s) for s in r["services"].split(", ") if s)}</div><div class="actions">{link("Open","device","primary",id=r["id"])}{link("Edit","edit",id=r["id"])}</div></article>'
+def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
+    params=params or {};rows=list(db.execute("SELECT * FROM appliances ORDER BY client COLLATE NOCASE"))
+    reports={r["appliance"]:r for r in db.execute("SELECT * FROM device_health")}
+    drafts=list(db.execute("SELECT * FROM discovered WHERE state='draft' ORDER BY seen DESC"))
+    latest=discovery.latest(db)
+    active=sum(remaining(r["sold"],r["support"])[1]>=0 for r in rows)
+    stats=[health(reports.get(r["id"])) for r in rows]
+    updates=sum(bool(d and d.get("updates")=="review_available") for d,_,_ in stats)
+    attention=sum(t=="warning" for _,_,t in stats)
+    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("rollouts","Rollouts","↗"),("settings","Settings","⚙")]
+    current="appliances" if view in ("device","edit","add") else view
+    body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">']
+    for key,label,icon in nav:body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{icon}</span>{label}</a>')
+    body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><span>Management console</span><span class="private"><span class="dot"></span> Private access</span></header>')
+    def heading(k,title,desc,actions=""):
+        body.append(f'<div class="heading"><div><div class="eyebrow">{e(k)}</div><h1>{e(title)}</h1><p>{e(desc)}</p></div><div class="actions">{actions}</div></div>')
+    def empty(title,desc,action=""):
+        body.append(f'<div class="empty"><div class="empty-icon">◇</div><h3>{e(title)}</h3><p>{e(desc)}</p>{action}</div>')
+    if view=="overview":
+        heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
+        body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts")+metric("Active support plans",active,"Based on sale date")+metric("Updates reported",updates,"From received health reports")+metric("Needs attention",attention,"Warnings or stale reports")+'</div>')
+        body.append('<section><div class="section-head"><div><h2>Appliances</h2><p>Recent customer records and reported health.</p></div>'+link("View all","appliances")+'</div>')
+        if rows:body.append('<div class="cards">'+"".join(card(r,reports.get(r["id"]),remaining) for r in rows[:6])+'</div>')
+        else:empty("Your fleet starts here","Discover an authorized appliance over SSH, or add your first customer manually.",link("Add first appliance","add","primary"))
+        body.append('</section><section class="split"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Release management</h2><p class="muted">Plan approved updates without executing remote commands.</p>'+link("Open rollouts","rollouts")+'</div></section>')
+    elif view=="appliances":
+        heading("FLEET / INVENTORY","Appliances","Search your customer inventory and manage individual servers.",link("+ Add appliance","add","primary"))
+        q=params.get("q","")[:150].strip();status=params.get("status","all")
+        body.append(f'<form class="filters" method="get" action="/"><input type="hidden" name="view" value="appliances"><label class="field"><span>Search inventory</span><input name="q" value="{e(q)}" placeholder="Client, location, hostname or asset ID"></label><label class="field"><span>Health status</span><select name="status">')
+        for v,l in [("all","All appliances"),("good","Recent report"),("warning","Needs attention"),("neutral","Not reporting")]:body.append(f'<option value="{v}" {"selected" if status==v else ""}>{l}</option>')
+        body.append('</select></label><button class="secondary">Filter</button></form>')
+        filtered=[r for r in rows if (not q or q.casefold() in " ".join(str(r[k]) for k in ("client","location","host","serial")).casefold()) and (status=="all" or health(reports.get(r["id"]))[2]==status)]
+        body.append(f'<p class="muted">{len(filtered)} of {len(rows)} appliances</p>')
+        if filtered:body.append('<div class="cards">'+"".join(card(r,reports.get(r["id"]),remaining) for r in filtered)+'</div>')
+        else:empty("No matching appliances","Try another filter or add an appliance.",link("Add appliance","add"))
+    elif view in ("add","edit"):
+        row=next((r for r in rows if str(r["id"])==params.get("id")),None)
+        draft=next((r for r in drafts if r["alias"]==params.get("draft")),None)
+        if view=="edit" and not row:raise ValueError("Unknown appliance")
+        heading("FLEET / INVENTORY","Edit appliance" if row else "Add appliance","Complete the four sections. Discovery drafts stay separate until you save the customer record.",link("Back to inventory","appliances"))
+        body.append(form(db,csrf,services,row,draft))
+    elif view=="device":
+        r=next((r for r in rows if str(r["id"])==params.get("id")),None)
+        if not r:raise ValueError("Unknown appliance")
+        data,label,tone=health(reports.get(r["id"]))
+        heading("FLEET / APPLIANCE",r["client"],r["location"]+" · "+(r["host"] or "No SSH host"),link("Edit appliance","edit",id=r["id"])+link("Back","appliances"))
+        s,se,_=term(remaining,r,"support");w,we,_=term(remaining,r,"warranty")
+        body.append('<div class="metrics">'+metric("Free support",s,se)+metric("Warranty",w,we)+metric("Health",label,(data or {}).get("at","No report"))+metric("Release",(data or {}).get("release",r["release"])[:12] or "Unknown")+'</div>')
+        body.append('<section><h2>Remote support</h2><p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code>'+e(ssh_command(r))+'</code><div class="actions">')
+        if r["consent"] and r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
+        body.append(link("Plan update","rollouts",id=r["id"])+'</div></section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
+    elif view=="discovery":
+        heading("FLEET / DISCOVERY","Discover appliances","Find customer-approved SSH aliases using the Mac Mini host worker.",post(csrf,"/scan","Scan reachable appliances",cls="primary") if not latest or latest["state"] not in ("queued","running") else link("Refresh status","discovery"))
+        if latest:body.append('<section><div class="section-head"><h2>Latest scan</h2>'+chip(latest["state"],"good" if latest["state"]=="completed" else "warning" if latest["state"]=="failed" else "neutral")+'</div><p>'+e(latest["detail"] or "Waiting for the host worker.")+'</p><p class="muted">'+e(latest["created"])+'</p></section>')
+        body.append('<section><h2>Discovered drafts</h2><p class="muted">Only devices with a JobbiSoft release signature appear here. No customer information or authorization is assumed.</p>')
+        if not drafts:empty("No unassigned appliances","Set up the host discovery worker and approved SSH aliases, then run a scan.",link("Discovery setup","settings"))
+        else:
+            body.append('<div class="cards">')
+            for d in drafts:body.append(f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(d["hostname"])}</h3><p>{e(d["alias"])}</p></div>{chip("Draft")}</div><p>Release: {e(d["release"][:12])}</p><div class="chips">{"".join(chip(x) for x in d["services"].split(", ") if x)}</div><p class="muted">Last discovered {e(d["seen"])}</p><div class="actions">{link("Complete customer record","add","primary",draft=d["alias"])}{post(csrf,"/dismiss","Dismiss",{"alias":d["alias"]})}</div></article>')
+            body.append('</div>')
+        body.append('</section>')
+    elif view=="rollouts":
+        heading("FLEET / RELEASES","Rollouts","Plan individual or fleet-wide releases for authorized devices under active support.")
+        target=params.get("id","")
+        body.append('<section><h2>Plan an update</h2><p class="muted">Planning only. No update has been installed by this action.</p><form method="post" action="/queue" class="filters">'+form_token(csrf)+field("release","Approved release tag","","text",True)+'<label class="field"><span>Appliance scope</span><select name="target"><option value="">All eligible appliances</option>')
+        for r in rows:
+            if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(f'<option value="{r["id"]}" {"selected" if str(r["id"])==target else ""}>{e(r["client"])}</option>')
+        body.append('</select></label><button class="primary">Plan release</button></form></section><section><h2>Rollout history</h2>')
+        plans=list(db.execute("SELECT rollout.*,appliances.client FROM rollout JOIN appliances ON appliances.id=rollout.appliance ORDER BY rollout.id DESC"))
+        if not plans:empty("No rollout plans","Choose an approved release to create a plan.")
+        for r in plans:body.append(f'<div class="history"><div><strong>{e(r["client"])}</strong><p>{e(r["release"])} · {e(r["created"])}</p></div>{chip(r["status"])}{post(csrf,"/cancel-rollout","Cancel",{"id":r["id"]}) if r["status"]=="planned" else ""}</div>')
+        body.append('</section>')
+    elif view=="settings":
+        heading("FLEET / CONFIGURATION","Settings","Set default customer coverage and configure private discovery.")
+        d=discovery.settings(db)
+        body.append('<section><h2>Coverage defaults</h2><p class="muted">Applied to new customer records only.</p><form method="post" action="/settings" class="filters">'+form_token(csrf)+field("support","Free support months",d["support"],"number",True)+field("warranty","Warranty months",d["warranty"],"number",True)+'<button class="primary">Save defaults</button></form></section><section><h2>SSH discovery worker</h2><p>Runs on your Mac Mini outside Docker, using its existing trusted SSH keys. Only explicit <code>jobbi-client-*</code> aliases in the approved inventory are scanned. No subnet scanning or automatic trust of unknown host keys.</p><p class="muted">Install using the repository instructions. Discovery never grants customer support authorization.</p></section><section><h2>Private access & reporting</h2><p>Keep the administrator site on your restricted Tailscale route. Issue reporting tokens on individual appliance pages. Customer devices must not have access to this administration site.</p></section>')
+    else:raise ValueError("Unknown page")
+    body.append('<footer>JobbiSoft Fleet · Private infrastructure management</footer></main></div></body></html>')
+    return "".join(body)

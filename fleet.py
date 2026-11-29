@@ -2,9 +2,9 @@
 """Private, loopback-only JobbiSoft fleet registry. No customer secrets in Git."""
 import calendar, datetime as dt, hashlib, hmac, html, http.server, os, re, secrets, shlex, sqlite3
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
-import device_health
+import device_health, discovery, fleet_ui
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -33,6 +33,7 @@ def connect():
     id INTEGER PRIMARY KEY, appliance INTEGER NOT NULL, release TEXT NOT NULL,
     status TEXT NOT NULL, created TEXT NOT NULL, UNIQUE(appliance,release))""")
     device_health.schema(db)
+    discovery.schema(db)
     return db
 def add_months(day,n):
     year,month=divmod(day.year*12+day.month-1+n,12)
@@ -60,46 +61,22 @@ def ssh_command(row):
     args=["ssh","-o","StrictHostKeyChecking=yes","-p",str(row["ssh_port"])]
     if row["key_alias"]:args+=["-i","~/.ssh/"+row["key_alias"]]
     return shlex.join(args+[row["ssh_user"]+"@"+row["host"]])
-def queue(db,release):
+def queue(db,release,target=None):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}",release):raise ValueError("Invalid release identifier")
     for r in db.execute("SELECT * FROM appliances WHERE consent=1"):
-        if remaining(r["sold"],r["support"])[1]>=0 and r["host"] and r["release"]!=release:
+        if (target is None or r["id"]==target) and remaining(r["sold"],r["support"])[1]>=0 and r["host"] and r["release"]!=release:
             db.execute("INSERT OR IGNORE INTO rollout(appliance,release,status,created) VALUES(?,?,?,?)",(r["id"],release,"planned",dt.datetime.now(dt.timezone.utc).isoformat()))
 def esc(x):return html.escape(str(x),quote=True)
 def field(k,label,v="",kind="text"):
     return f'<label>{esc(label)}<input name="{k}" type="{kind}" value="{esc(v)}"></label>'
 def form_token():return f'<input type="hidden" name="csrf" value="{CSRF}">'
-def page(db):
-    rows=list(db.execute("SELECT * FROM appliances ORDER BY client"))
-    parts=['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>JobbiSoft Fleet</title><style>body{font:16px system-ui;background:#101522;color:#e9eef8;max-width:1120px;margin:auto;padding:24px}section,article{background:#1b2434;border:1px solid #35445b;border-radius:12px;padding:18px;margin:16px 0}form{display:flex;gap:12px;flex-wrap:wrap}label{display:grid;gap:4px;flex:1;min-width:170px}input,button,textarea{font:inherit;background:#101522;color:inherit;border:1px solid #536783;border-radius:6px;padding:9px}button{background:#24538b;cursor:pointer}code{display:block;overflow-wrap:anywhere;user-select:all;background:#101522;padding:10px}small{color:#b5c4d8}summary{cursor:pointer}h1,h2{margin:0 0 12px}p{overflow-wrap:anywhere}.checks{display:flex;flex-wrap:wrap;gap:12px;width:100%}.checks label{display:flex;min-width:auto}</style><h1>JobbiSoft Fleet</h1><p>Private technician console · customer records · support and warranty · release planning</p>']
-    active=sum(remaining(r["sold"],r["support"])[1]>=0 for r in rows)
-    parts.append(f'<section><h2>{len(rows)} registered appliances · {active} active support plans</h2><small>Backup and release fields are manually recorded; no live telemetry is implied.</small></section>')
-    def edit(r):
-        get=lambda k,d="":r[k] if r else d
-        a=['<form method="post" action="/save">',form_token(),f'<input type="hidden" name="id" value="{get("id")}">']
-        for k,label,d,kind in [("client","Client name","","text"),("location","Location","","text"),("contact","Contact","","text"),("serial","Serial / asset ID","","text"),("sold","Date sold",dt.date.today().isoformat(),"date"),("support","Free service months",6,"number"),("warranty","Warranty months",12,"number"),("host","Private SSH hostname","","text"),("ssh_user","SSH username","jobbi","text"),("ssh_port","SSH port",22,"number"),("key_alias","Local SSH key filename","","text"),("release","Installed release","","text"),("last_backup","Last verified backup date","","date")]:
-            a.append(field(k,label,get(k,d),kind))
-        a.append('<div class="checks">')
-        for s in SERVICES:a.append(f'<label><input type="checkbox" name="services" value="{esc(s)}" {"checked" if s in get("services").split(", ") else ""}>{esc(s)}</label>')
-        a.append('</div><label>Notes (no passwords)<textarea name="notes">'+esc(get("notes"))+'</textarea></label>')
-        a.append(f'<label><input name="consent" type="checkbox" value="yes" {"checked" if get("consent") else ""}>Documented customer authorization for remote support and update planning</label><button>Save appliance</button></form>')
-        return "".join(a)
-    parts.append('<section><details open><summary>Add appliance</summary>'+edit(None)+'</details></section>')
-    for r in rows:
-        s,sd=remaining(r["sold"],r["support"]);w,wd=remaining(r["sold"],r["warranty"])
-        def term(end,days):return f"{end} ({days} days remaining)" if days>=0 else f"{end} (expired {-days} days ago)"
-        report=db.execute('SELECT * FROM device_health WHERE appliance=?',(r['id'],)).fetchone()
-        parts.append(f'<article><h2>{esc(r["client"])}</h2><p>{esc(r["location"])} · {esc(r["serial"])} · Sold {esc(r["sold"])}</p><p>Free service: {term(s,sd)}<br>Warranty: {term(w,wd)}<br>Release: {esc(r["release"] or "Unknown")}<br>Last verified backup (manual): {esc(r["last_backup"] or "Unknown")}</p><p>{esc(r["services"])}</p><code>{esc(ssh_command(r))}</code><small>Run in your own terminal; verify the enrolled host key independently.</small><details><summary>Edit record</summary>{edit(r)}</details><p>{esc(device_health.summary(report))}</p><form method="post" action="/reporting">{form_token()}<input type="hidden" name="id" value="{r["id"]}"><label><input type="checkbox" name="health_consent" value="yes">Customer explicitly authorizes health reporting</label><button name="action" value="issue">Issue / rotate reporting token</button><button name="action" value="revoke">Revoke reporting</button></form></article>')
-    parts.append('<section><h2>Fleet rollout planner</h2><p>Queue an approved release for all authorized appliances under active support. Planning only: no SSH execution, deployment, or automatic status claims.</p><form method="post" action="/queue">'+form_token()+field("release","Approved release tag")+'<button>Plan update for eligible appliances</button></form>')
-    for r in db.execute("SELECT rollout.*,appliances.client FROM rollout JOIN appliances ON appliances.id=rollout.appliance ORDER BY rollout.id DESC"):
-        parts.append(f'<p>{esc(r["client"])} · {esc(r["release"])} · {esc(r["status"])}</p>')
-    parts.append('</section></html>')
-    return "".join(parts)
+def page(db,view="overview",params=None):
+    return fleet_ui.render(db,CSRF,SERVICES,remaining,ssh_command,view,params)
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
-    def send(self,code,data="",headers=()):
+    def send(self,code,data="",headers=(),mime="text/html; charset=utf-8"):
         raw=data.encode();self.send_response(code)
-        for k,v in [("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","same-origin"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
+        for k,v in [("Content-Type",mime),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","same-origin"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
         self.end_headers();self.wfile.write(raw)
     def allowed(self):
         hosts=self.headers.get_all("Host",[])
@@ -111,8 +88,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return True
     def do_GET(self):
         if not self.allowed():return
-        if self.path!="/":self.send(404);return
-        with connect() as db:self.send(200,page(db))
+        parsed=urlsplit(self.path)
+        if parsed.path=="/fleet.css":
+            self.send(200,Path(__file__).with_name("fleet.css").read_text(),mime="text/css; charset=utf-8");return
+        if parsed.path!="/":self.send(404);return
+        try:
+            params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items()}
+            with connect() as db:self.send(200,page(db,params.get("view","overview"),params))
+        except ValueError:self.send(404,"Unknown page or appliance.")
+
     def do_POST(self):
         if not self.allowed():return
         if self.headers.get_all("Origin")!=[self.expected_origin] or self.headers.get("Transfer-Encoding"):self.send(403);return
@@ -129,7 +113,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if rid:
                         db.execute("UPDATE appliances SET "+",".join(c+"=?" for c in cols.split(","))+" WHERE id=?",(*values,int(rid)))
                         if not values[14]:db.execute("UPDATE rollout SET status='cancelled' WHERE appliance=? AND status='planned'",(int(rid),))
-                    else:db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",values)
+                    else:
+                        alias=f.get("draft_alias",[""])[0]
+                        if alias:
+                            draft=db.execute("SELECT * FROM discovered WHERE alias=? AND state='draft'",(alias,)).fetchone()
+                            if not draft:raise ValueError("Unknown or already imported draft")
+                        cur=db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",values)
+                        if alias:db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                 elif self.path=="/reporting":
                     rid=int(f.get("id",[""])[0]);action=f.get("action",[""])[0]
                     if action=="revoke":device_health.revoke(db,rid)
@@ -137,9 +127,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         token=device_health.issue(db,rid);db.commit()
                         self.send(200,"<h1>Private reporting credential</h1><p>Appliance ID: "+str(rid)+"</p><p>Copy once via a trusted channel; expires in 90 days.</p><pre>"+esc(token)+"</pre><a href=\"/\">Return</a>");return
                     else:raise ValueError("Explicit consent required")
-                elif self.path=="/queue":queue(db,f.get("release",[""])[0])
+                elif self.path=="/queue":
+                    target=f.get("target",[""])[0]
+                    queue(db,f.get("release",[""])[0],int(target) if target else None)
+                elif self.path=="/scan":
+                    target=f.get("target",[""])[0]
+                    if target and not db.execute("SELECT 1 FROM appliances WHERE host=? AND consent=1",(target,)).fetchone():raise ValueError("Not authorized")
+                    discovery.request(db,target)
+                elif self.path=="/dismiss":
+                    db.execute("UPDATE discovered SET state='dismissed' WHERE alias=? AND state='draft'",(f.get("alias",[""])[0],))
+                elif self.path=="/cancel-rollout":
+                    db.execute("UPDATE rollout SET status='cancelled' WHERE id=? AND status='planned'",(int(f.get("id",[""])[0]),))
+                elif self.path=="/settings":
+                    for key in ("support","warranty"):
+                        value=int(f.get(key,[""])[0])
+                        if not 0<=value<=120:raise ValueError("Invalid coverage")
+                        db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            self.send(303,headers=[("Location","/")])
+            views={"/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances"}
+            self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():
     global AUTH

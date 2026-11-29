@@ -3,3 +3,6 @@
 !Dockerfile
 !device_health.py
 !receiver.py
+!discovery.py
+!fleet_ui.py
+!fleet.css
