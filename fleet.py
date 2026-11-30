@@ -76,7 +76,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,code,data="",headers=(),mime="text/html; charset=utf-8"):
         raw=data.encode();self.send_response(code)
-        for k,v in [("Content-Type",mime),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","same-origin"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
+        for k,v in [("Content-Type",mime),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","same-origin"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
         self.end_headers();self.wfile.write(raw)
     def allowed(self):
         hosts=self.headers.get_all("Host",[])
@@ -89,8 +89,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():return
         parsed=urlsplit(self.path)
-        if parsed.path=="/fleet.css":
-            self.send(200,Path(__file__).with_name("fleet.css").read_text(),mime="text/css; charset=utf-8");return
+        assets={"/fleet.css":("fleet.css","text/css; charset=utf-8"),"/fleet.js":("fleet.js","text/javascript; charset=utf-8")}
+        if parsed.path in assets:
+            name,mime=assets[parsed.path]
+            self.send(200,Path(__file__).with_name(name).read_text(),mime=mime);return
         if parsed.path!="/":self.send(404);return
         try:
             params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items()}
@@ -108,6 +110,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not hmac.compare_digest(f.get("csrf",[""])[0],CSRF):self.send(403);return
             with connect() as db:
                 if self.path=="/save":
+                    db.execute("BEGIN IMMEDIATE")
                     values=parse_record(f);rid=f.get("id",[""])[0]
                     cols="client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated"
                     if rid:
@@ -129,6 +132,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     else:raise ValueError("Explicit consent required")
                 elif self.path=="/queue":
                     target=f.get("target",[""])[0]
+                    if target:
+                        device=db.execute("SELECT * FROM appliances WHERE id=?",(int(target),)).fetchone()
+                        if not device or not device["consent"] or not device["host"] or remaining(device["sold"],device["support"])[1]<0:raise ValueError("Appliance is not eligible")
                     queue(db,f.get("release",[""])[0],int(target) if target else None)
                 elif self.path=="/scan":
                     target=f.get("target",[""])[0]

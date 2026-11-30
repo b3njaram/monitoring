@@ -49,7 +49,7 @@ def form(db,csrf,services,row=None,draft=None):
     a.append('<fieldset><legend><span class="step">04</span> Installed services</legend><p class="muted">Select the applications actually installed on this appliance.</p><div class="service-picker">')
     for s in services:a.append(f'<label><input type="checkbox" name="services" value="{e(s)}" {"checked" if s in get("services").split(", ") else ""}><span>{e(s)}</span></label>')
     a.append('</div><label class="field notes"><span>Support notes (no passwords)</span><textarea name="notes" rows="4">'+e(get("notes"))+'</textarea></label></fieldset>')
-    a.append('<div class="form-actions">'+link("Cancel","appliances")+'<button class="primary">Save appliance</button></div></form>')
+    a.append('<div class="form-actions">'+link("Cancel","appliances")+'<button class="primary" type="submit">Save appliance</button></div></form>')
     return "".join(a)
 def card(r,report,remaining):
     data,label,tone=health(report)
@@ -66,7 +66,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     attention=sum(t=="warning" for _,_,t in stats)
     nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("rollouts","Rollouts","↗"),("settings","Settings","⚙")]
     current="appliances" if view in ("device","edit","add") else view
-    body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">']
+    body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">']
     for key,label,icon in nav:body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{icon}</span>{label}</a>')
     body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><span>Management console</span><span class="private"><span class="dot"></span> Private access</span></header>')
     def heading(k,title,desc,actions=""):
@@ -103,9 +103,11 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         heading("FLEET / APPLIANCE",r["client"],r["location"]+" · "+(r["host"] or "No SSH host"),link("Edit appliance","edit",id=r["id"])+link("Back","appliances"))
         s,se,_=term(remaining,r,"support");w,we,_=term(remaining,r,"warranty")
         body.append('<div class="metrics">'+metric("Free support",s,se)+metric("Warranty",w,we)+metric("Health",label,(data or {}).get("at","No report"))+metric("Release",(data or {}).get("release",r["release"])[:12] or "Unknown")+'</div>')
-        body.append('<section><h2>Remote support</h2><p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code>'+e(ssh_command(r))+'</code><div class="actions">')
+        body.append('<section><h2>Remote support</h2><p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions">')
+        if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
         if r["consent"] and r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
-        body.append(link("Plan update","rollouts",id=r["id"])+'</div></section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
+        if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
+        body.append('</div></section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
     elif view=="discovery":
         heading("FLEET / DISCOVERY","Discover appliances","Find customer-approved SSH aliases using the Mac Mini host worker.",post(csrf,"/scan","Scan reachable appliances",cls="primary") if not latest or latest["state"] not in ("queued","running") else link("Refresh status","discovery"))
         if latest:body.append('<section><div class="section-head"><h2>Latest scan</h2>'+chip(latest["state"],"good" if latest["state"]=="completed" else "warning" if latest["state"]=="failed" else "neutral")+'</div><p>'+e(latest["detail"] or "Waiting for the host worker.")+'</p><p class="muted">'+e(latest["created"])+'</p></section>')
@@ -119,6 +121,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     elif view=="rollouts":
         heading("FLEET / RELEASES","Rollouts","Plan individual or fleet-wide releases for authorized devices under active support.")
         target=params.get("id","")
+        if target and not any(str(r["id"])==target and r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0 for r in rows):raise ValueError("Appliance is not eligible")
         body.append('<section><h2>Plan an update</h2><p class="muted">Planning only. No update has been installed by this action.</p><form method="post" action="/queue" class="filters">'+form_token(csrf)+field("release","Approved release tag","","text",True)+'<label class="field"><span>Appliance scope</span><select name="target"><option value="">All eligible appliances</option>')
         for r in rows:
             if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(f'<option value="{r["id"]}" {"selected" if str(r["id"])==target else ""}>{e(r["client"])}</option>')
