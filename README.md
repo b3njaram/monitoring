@@ -79,3 +79,7 @@ Verify the actual host key out of band and establish noninteractive key-based SS
 Check worker status with systemctl --user status jobbi-fleet-discovery.timer and journalctl --user -u jobbi-fleet-discovery.service. Run python3 discover_host.py manually to process a queued request if systemd is not available. A scan can be refreshed from the Discovery page.
 
 Release planning is still separate from actual remote execution.
+
+## Outbound management agent (independent customer networks)
+
+The receiver profile now supports single-use enrollment invitations (24 hours), device-scoped bearer credentials (365 days), outbound health reports and revocation. Generate an invitation in Discovery. A new enrollment creates an unassigned draft; completing the record links the agent without granting SSH or update access. No customer personal files or credentials are collected. Device authorization is independent of SSH. Keep the admin port 8795 private. Publish **only** receiver port 8796 through a TLS reverse proxy or Cloudflare Tunnel at the chosen management hostname. Restrict proxy paths to /v1/enroll, /v1/agent/health and /v1/agent/revoke, POST only, apply rate/body limits, and never proxy the admin site. This is an opt-in reporting phase, not an update runner or remote shell. See AIO agent instructions. Revoke the agent from the registry or customer appliance. Expired credentials require re-enrollment and technician reconciliation.

@@ -36,6 +36,7 @@ def form(db,csrf,services,row=None,draft=None,manual=None):
         if k in values:return values[k]
         if draft:
             mapping={"host":"alias","release":"release","services":"services"}
+            if k=="host" and draft["alias"].startswith("agent-"):return ""
             if k in mapping:return draft[mapping[k]]
         return d
     a=[f'<form method="post" action="/save" class="editor">{form_token(csrf)}<input type="hidden" name="id" value="{e(get("id"))}"><input type="hidden" name="draft_alias" value="{e(draft["alias"] if draft else values.get("draft_alias",""))}"><input type="hidden" name="form_draft" value="{e(manual["id"] if manual else "")}">']
@@ -61,6 +62,9 @@ def card(r,report,remaining):
 def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     params=params or {};rows=list(db.execute("SELECT * FROM appliances ORDER BY client COLLATE NOCASE"))
     reports={r["appliance"]:r for r in db.execute("SELECT * FROM device_health")}
+    agents={r["appliance"]:r for r in db.execute("SELECT * FROM fleet_agents WHERE appliance IS NOT NULL")}
+    for aid,agent in agents.items():
+        if not agent["revoked"]:reports[aid]=agent
     drafts=list(db.execute("SELECT * FROM discovered WHERE state='draft' ORDER BY seen DESC"))
     latest=discovery.latest(db)
     active=sum(remaining(r["sold"],r["support"])[1]>=0 for r in rows)
@@ -118,15 +122,19 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
         if r["consent"] and r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
         if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
+        if r["id"] in agents:
+            agent=agents[r["id"]];body.append(chip("Management agent revoked" if agent["revoked"] else "Outbound management agent"))
+            if not agent["revoked"]:body.append(post(csrf,"/agent-revoke","Revoke agent",{"agent":agent["id"]}))
         body.append('</div></section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
     elif view=="discovery":
         heading("FLEET / DISCOVERY","Discover appliances","Find customer-approved SSH aliases using the Mac Mini host worker.",post(csrf,"/scan","Scan reachable appliances",cls="primary") if not latest or latest["state"] not in ("queued","running") else link("Refresh status","discovery"))
+        body.append('<section><h2>Enroll a customer appliance</h2><p>Generate a single-use invitation for an appliance on any network. The customer explicitly enables the outbound agent. No SSH or shared Tailscale account is required.</p>'+post(csrf,"/invite","Generate enrollment code",cls="primary")+'</section>')
         if latest:body.append('<section><div class="section-head"><h2>Latest scan</h2>'+chip(latest["state"],"good" if latest["state"]=="completed" else "warning" if latest["state"]=="failed" else "neutral")+'</div><p>'+e(latest["detail"] or "Waiting for the host worker.")+'</p><p class="muted">'+e(latest["created"])+'</p></section>')
         body.append('<section><h2>Discovered drafts</h2><p class="muted">Only devices with a JobbiSoft release signature appear here. No customer information or authorization is assumed.</p>')
         if not drafts:empty("No unassigned appliances","Set up the host discovery worker and approved SSH aliases, then run a scan.",link("Discovery setup","settings"))
         else:
             body.append('<div class="cards">')
-            for d in drafts:body.append(f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(d["hostname"])}</h3><p>{e(d["alias"])}</p></div>{chip("Draft")}</div><p>Release: {e(d["release"][:12])}</p><div class="chips">{"".join(chip(x) for x in d["services"].split(", ") if x)}</div><p class="muted">Last discovered {e(d["seen"])}</p><div class="actions">{link("Complete customer record","add","primary",draft=d["alias"])}{post(csrf,"/dismiss","Dismiss",{"alias":d["alias"]})}</div></article>')
+            for d in drafts:body.append(f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(d["hostname"])}</h3><p>{e(d["alias"])}</p></div>{chip("Draft")}</div><p>Release: {e(d["release"][:12])}</p><div class="chips">{"".join(chip(x) for x in d["services"].split(", ") if x)}</div><p class="muted">Last discovered {e(d["seen"])}</p><div class="actions">{link("Complete customer record","add","primary",draft=d["alias"])}{post(csrf,"/agent-revoke","Revoke agent",{"agent":d["alias"][6:]}) if d["alias"].startswith("agent-") else post(csrf,"/dismiss","Dismiss",{"alias":d["alias"]})}</div></article>')
             body.append('</div>')
         body.append('</section>')
     elif view=="rollouts":

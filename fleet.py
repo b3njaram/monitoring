@@ -4,7 +4,7 @@ import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re,
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
-import device_health, discovery, fleet_ui
+import device_health, discovery, fleet_ui, enrollment
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -34,6 +34,7 @@ def connect():
     status TEXT NOT NULL, created TEXT NOT NULL, UNIQUE(appliance,release))""")
     device_health.schema(db)
     discovery.schema(db)
+    enrollment.schema(db)
     return db
 def add_months(day,n):
     year,month=divmod(day.year*12+day.month-1+n,12)
@@ -141,8 +142,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             draft=db.execute("SELECT * FROM discovered WHERE alias=? AND state='draft'",(alias,)).fetchone()
                             if not draft:raise ValueError("Unknown or already imported draft")
                         cur=db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",values)
-                        if alias:db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
+                        if alias:
+                            enrollment.attach(db,alias,cur.lastrowid)
+                            db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
+                elif self.path=="/invite":
+                    code=enrollment.invite(db);db.commit()
+                    self.send(200,'<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fleet.css"><main><section><h2>One-time enrollment invitation</h2><p>Valid for 24 hours. Give only to the intended customer through a trusted channel. This permits health reporting only.</p><code>'+esc(code)+'</code><a class="button" href="/?view=discovery">Return to discovery</a></section></main>');return
+                elif self.path=="/agent-revoke":
+                    id=f.get("agent",[""])[0]
+                    if not enrollment.ident(id):raise ValueError("Invalid agent")
+                    enrollment.revoke(db,id)
                 elif self.path=="/reporting":
                     rid=int(f.get("id",[""])[0]);action=f.get("action",[""])[0]
                     if action=="revoke":device_health.revoke(db,rid)
@@ -161,7 +171,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if target and not db.execute("SELECT 1 FROM appliances WHERE host=? AND consent=1",(target,)).fetchone():raise ValueError("Not authorized")
                     discovery.request(db,target)
                 elif self.path=="/dismiss":
-                    db.execute("UPDATE discovered SET state='dismissed' WHERE alias=? AND state='draft'",(f.get("alias",[""])[0],))
+                    alias=f.get("alias",[""])[0]
+                    if alias.startswith("agent-"):raise ValueError("Revoke the agent instead")
+                    db.execute("UPDATE discovered SET state='dismissed' WHERE alias=? AND state='draft'",(alias,))
                 elif self.path=="/cancel-rollout":
                     db.execute("UPDATE rollout SET status='cancelled' WHERE id=? AND status='planned'",(int(f.get("id",[""])[0]),))
                 elif self.path=="/settings":
@@ -170,7 +182,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if not 0<=value<=120:raise ValueError("Invalid coverage")
                         db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            views={"/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances"}
+            views={"/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():
