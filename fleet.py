@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Private, loopback-only JobbiSoft fleet registry. No customer secrets in Git."""
-import calendar, datetime as dt, hashlib, hmac, html, http.server, os, re, secrets, shlex, sqlite3
+import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re, secrets, shlex, sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
@@ -109,7 +109,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             f=parse_qs(self.rfile.read(length).decode(),keep_blank_values=True,max_num_fields=50)
             if not hmac.compare_digest(f.get("csrf",[""])[0],CSRF):self.send(403);return
             with connect() as db:
-                if self.path=="/save":
+                if self.path=="/save" and f.get("intent")==["draft"]:
+                    if f.get("id",[""])[0]:raise ValueError("Existing appliances are edited directly")
+                    keys=("client","location","contact","serial","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias")
+                    payload={}
+                    for key in keys:
+                        value=f.get(key,[""])[0].strip()
+                        if len(value)>(2000 if key=="notes" else 200) or any(ord(c)<32 and c not in "\n\t" for c in value):raise ValueError("Invalid draft field")
+                        payload[key]=value
+                    payload["services"]=", ".join(s for s in SERVICES if s in f.get("services",[]))
+                    # Authorization is never carried forward from an incomplete registration.
+                    payload["consent"]=0
+                    if payload["draft_alias"] and not db.execute("SELECT 1 FROM discovered WHERE alias=? AND state='draft'",(payload["draft_alias"],)).fetchone():raise ValueError("Invalid discovery draft")
+                    rid=f.get("form_draft",[""])[0]
+                    if rid:
+                        cur=db.execute("UPDATE registration_drafts SET payload=?,updated=? WHERE id=?",(json.dumps(payload),discovery.now(),int(rid)))
+                        if cur.rowcount!=1:raise ValueError("Unknown draft")
+                    else:db.execute("INSERT INTO registration_drafts(payload,updated) VALUES(?,?)",(json.dumps(payload),discovery.now()))
+                elif self.path=="/discard-draft":
+                    db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f.get("id",[""])[0]),))
+                elif self.path=="/save":
                     db.execute("BEGIN IMMEDIATE")
                     values=parse_record(f);rid=f.get("id",[""])[0]
                     cols="client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated"
@@ -123,6 +142,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             if not draft:raise ValueError("Unknown or already imported draft")
                         cur=db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",values)
                         if alias:db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
+                        if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
                 elif self.path=="/reporting":
                     rid=int(f.get("id",[""])[0]);action=f.get("action",[""])[0]
                     if action=="revoke":device_health.revoke(db,rid)
@@ -150,7 +170,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if not 0<=value<=120:raise ValueError("Invalid coverage")
                         db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            views={"/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances"}
+            views={"/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():

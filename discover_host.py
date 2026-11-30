@@ -17,7 +17,7 @@ if root.is_dir():
         if i.is_symlink() or p.is_symlink() or not p.is_file() or p.stat().st_size>65536 or not (i/'deployment/compose.yaml').is_file():continue
         try:
             release=json.loads(p.read_text()).get('aio_commit','')
-            if re.fullmatch(r'[a-f0-9]{40}',release):matches.append(release)
+            if re.fullmatch(r'[a-f0-9]{40}',release):matches.append((i.name,release))
         except (OSError,ValueError,TypeError):continue
 if len(matches)!=1:raise SystemExit(2)
 mapping={'jobbi-music':'Jobbi Music','backend':'StreamHub','immich-server':'Immich','nextcloud':'Nextcloud','vikunja':'Vikunja','uptime-kuma':'Uptime Kuma','vaultwarden':'Vaultwarden','slskd':'Soulseek','invidious':'Invidious','pihole':'Pi-hole','prowlarr':'Prowlarr'}
@@ -26,9 +26,9 @@ try:
     out=subprocess.check_output(['docker','ps','-a','--filter','label=com.docker.compose.project','--format','{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}}'],text=True,timeout=5,stderr=subprocess.DEVNULL)
     for line in out.splitlines():
         project,_,svc=line.partition(' ')
-        if project.startswith('jobbi-') and svc in mapping:services.append(mapping[svc])
+        if project=='jobbi-'+matches[0][0] and svc in mapping:services.append(mapping[svc])
 except (OSError,subprocess.SubprocessError):pass
-print(json.dumps({'hostname':socket.gethostname(),'release':matches[0],'services':sorted(set(services))}))
+print(json.dumps({'hostname':socket.gethostname(),'release':matches[0][1],'services':sorted(set(services))}))
 """
 def candidates():
     # A deliberately named literal alias is an operator-managed discovery allowlist.

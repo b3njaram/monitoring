@@ -9,6 +9,8 @@ def schema(db):
         alias TEXT PRIMARY KEY, hostname TEXT NOT NULL, release TEXT NOT NULL,
         services TEXT NOT NULL, seen TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'draft',
         appliance INTEGER)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS registration_drafts(
+        id INTEGER PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS fleet_settings(
         key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
 def settings(db):

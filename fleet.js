@@ -1,6 +1,6 @@
 document.documentElement.classList.add('js-ready');
 for(const form of document.querySelectorAll('.editor')){
-  const sections=[...form.querySelectorAll('fieldset')],actions=form.querySelector('.form-actions'),save=actions.querySelector('button[type=submit]');
+  const sections=[...form.querySelectorAll('fieldset')],actions=form.querySelector('.form-actions'),save=actions.querySelector('.save-appliance');
   if(sections.length!==4||!save)continue;
   const titles=['Customer','Access','Coverage','Services'];
   const progress=document.createElement('ol');progress.className='wizard-progress';progress.setAttribute('aria-label','Form progress');
@@ -15,7 +15,7 @@ for(const form of document.querySelectorAll('.editor')){
   prev.onclick=()=>show(step-1,true);
   next.onclick=()=>{if(valid(sections[step]))show(step+1,true)};
   form.noValidate=true;
-  form.addEventListener('submit',event=>{if(step<sections.length-1){event.preventDefault();next.click();return}for(let i=0;i<sections.length;i++){const invalid=[...sections[i].querySelectorAll('input,textarea,select')].find(el=>!el.checkValidity());if(invalid){event.preventDefault();show(i);invalid.reportValidity();return}}});
+  form.addEventListener('submit',event=>{if(event.submitter?.classList.contains('save-draft'))return;if(step<sections.length-1){event.preventDefault();next.click();return}for(let i=0;i<sections.length;i++){const invalid=[...sections[i].querySelectorAll('input,textarea,select')].find(el=>!el.checkValidity());if(invalid){event.preventDefault();show(i);invalid.reportValidity();return}}});
   show(0);
 }
 for(const button of document.querySelectorAll('[data-copy]'))button.addEventListener('click',async()=>{const text=document.getElementById(button.dataset.copy)?.textContent;if(!text)return;try{await navigator.clipboard.writeText(text);button.textContent='Copied';}catch{button.textContent='Select the command above';}});

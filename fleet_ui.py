@@ -28,15 +28,17 @@ def metric(label,value,detail=""):
 def term(remaining,r,k):
     end,n=remaining(r["sold"],r[k])
     return f"{n} days left" if n>=0 else f"Expired {-n} days ago",str(end),n
-def form(db,csrf,services,row=None,draft=None):
+def form(db,csrf,services,row=None,draft=None,manual=None):
     defaults=discovery.settings(db)
+    values=json.loads(manual["payload"]) if manual else {}
     def get(k,d=""):
         if row:return row[k]
+        if k in values:return values[k]
         if draft:
             mapping={"host":"alias","release":"release","services":"services"}
             if k in mapping:return draft[mapping[k]]
         return d
-    a=[f'<form method="post" action="/save" class="editor">{form_token(csrf)}<input type="hidden" name="id" value="{e(get("id"))}"><input type="hidden" name="draft_alias" value="{e(draft["alias"] if draft else "")}">']
+    a=[f'<form method="post" action="/save" class="editor">{form_token(csrf)}<input type="hidden" name="id" value="{e(get("id"))}"><input type="hidden" name="draft_alias" value="{e(draft["alias"] if draft else values.get("draft_alias",""))}"><input type="hidden" name="form_draft" value="{e(manual["id"] if manual else "")}">']
     groups=[
         ("01","Customer & appliance","Identify the customer and their hardware.",[("client","Client name","","text",True),("location","Location","","text",True),("contact","Contact","","text",False),("serial","Serial / asset ID","","text",False),("sold","Date sold",dt.date.today().isoformat() if not draft else "","date",True)]),
         ("02","Remote access","Use a private DNS name or approved SSH alias. Never enter a password or private key.",[("host","Private SSH hostname / alias","","text",False),("ssh_user","SSH username","jobbi","text",True),("ssh_port","SSH port",22,"number",True),("key_alias","Local SSH key filename","","text",False)]),
@@ -49,7 +51,8 @@ def form(db,csrf,services,row=None,draft=None):
     a.append('<fieldset><legend><span class="step">04</span> Installed services</legend><p class="muted">Select the applications actually installed on this appliance.</p><div class="service-picker">')
     for s in services:a.append(f'<label><input type="checkbox" name="services" value="{e(s)}" {"checked" if s in get("services").split(", ") else ""}><span>{e(s)}</span></label>')
     a.append('</div><label class="field notes"><span>Support notes (no passwords)</span><textarea name="notes" rows="4">'+e(get("notes"))+'</textarea></label></fieldset>')
-    a.append('<div class="form-actions">'+link("Cancel","appliances")+'<button class="primary" type="submit">Save appliance</button></div></form>')
+    save_draft='<button class="secondary save-draft" type="submit" name="intent" value="draft" formnovalidate>Save draft</button>' if not row else ""
+    a.append('<div class="form-actions">'+link("Cancel","appliances")+save_draft+'<button class="primary save-appliance" type="submit">Save appliance</button></div></form>')
     return "".join(a)
 def card(r,report,remaining):
     data,label,tone=health(report)
@@ -86,6 +89,12 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append(f'<form class="filters" method="get" action="/"><input type="hidden" name="view" value="appliances"><label class="field"><span>Search inventory</span><input name="q" value="{e(q)}" placeholder="Client, location, hostname or asset ID"></label><label class="field"><span>Health status</span><select name="status">')
         for v,l in [("all","All appliances"),("good","Recent report"),("warning","Needs attention"),("neutral","Not reporting")]:body.append(f'<option value="{v}" {"selected" if status==v else ""}>{l}</option>')
         body.append('</select></label><button class="secondary">Filter</button></form>')
+        manual=list(db.execute("SELECT * FROM registration_drafts ORDER BY updated DESC"))
+        if manual:
+            body.append('<section><h2>Registration drafts</h2><p class="muted">Incomplete records are not counted as sold appliances or eligible for rollouts.</p>')
+            for d in manual:
+                p=json.loads(d["payload"]);body.append(f'<div class="history"><div><strong>{e(p.get("client") or p.get("host") or "Untitled draft")}</strong><p>{e(d["updated"])}</p></div>{link("Resume","add",form_draft=d["id"])}{post(csrf,"/discard-draft","Discard",{"id":d["id"]})}</div>')
+            body.append("</section>")
         filtered=[r for r in rows if (not q or q.casefold() in " ".join(str(r[k]) for k in ("client","location","host","serial")).casefold()) and (status=="all" or health(reports.get(r["id"]))[2]==status)]
         body.append(f'<p class="muted">{len(filtered)} of {len(rows)} appliances</p>')
         if filtered:body.append('<div class="cards">'+"".join(card(r,reports.get(r["id"]),remaining) for r in filtered)+'</div>')
@@ -95,7 +104,9 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         draft=next((r for r in drafts if r["alias"]==params.get("draft")),None)
         if view=="edit" and not row:raise ValueError("Unknown appliance")
         heading("FLEET / INVENTORY","Edit appliance" if row else "Add appliance","Complete the four sections. Discovery drafts stay separate until you save the customer record.",link("Back to inventory","appliances"))
-        body.append(form(db,csrf,services,row,draft))
+        manual=db.execute("SELECT * FROM registration_drafts WHERE id=?",(params["form_draft"],)).fetchone() if params.get("form_draft") and view=="add" else None
+        if params.get("form_draft") and not manual:raise ValueError("Unknown registration draft")
+        body.append(form(db,csrf,services,row,draft,manual))
     elif view=="device":
         r=next((r for r in rows if str(r["id"])==params.get("id")),None)
         if not r:raise ValueError("Unknown appliance")
