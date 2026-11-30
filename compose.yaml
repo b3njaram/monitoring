@@ -29,6 +29,8 @@ services:
     profiles: ["reporting"]
     build: .
     command: ["python","/app/receiver.py"]
+    environment:
+      JOBBI_FLEET_RECEIVER_MODE: "${FLEET_RECEIVER_MODE:-private}"
     user: "${FLEET_UID:-1000}:${FLEET_GID:-1000}"
     ports:
       - "127.0.0.1:8796:8796"
