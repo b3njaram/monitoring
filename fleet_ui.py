@@ -1,7 +1,7 @@
 """Server-rendered responsive Fleet workspace; no external assets."""
 import html, json, datetime as dt
 from urllib.parse import urlencode
-import discovery, device_health
+import discovery, device_health, hardware
 
 def e(x):return html.escape(str(x),quote=True)
 def url(view,**kw):return "/?"+urlencode({"view":view,**kw})
@@ -60,7 +60,7 @@ def card(r,report,remaining):
     support,end,n=term(remaining,r,"support")
     return f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(r["client"])}</h3><p>{e(r["location"])} · {e(r["serial"] or "No asset ID")}</p></div>{chip(label,tone)}</div><div class="card-facts"><div><small>Support</small><strong>{e(support)}</strong><span>{e(end)}</span></div><div><small>Release</small><strong>{e((data or {}).get("release",r["release"])[:12] or "Unknown")}</strong></div><div><small>Storage free</small><strong>{e(str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—")}</strong></div></div><div class="chips">{"".join(chip(s) for s in r["services"].split(", ") if s)}</div><div class="actions">{link("Open","device","primary",id=r["id"])}{link("Edit","edit",id=r["id"])}</div></article>'
 def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
-    params=params or {};rows=list(db.execute("SELECT * FROM appliances ORDER BY client COLLATE NOCASE"))
+    params=params or {};rows=list(db.execute("SELECT * FROM appliances WHERE removed IS NULL ORDER BY client COLLATE NOCASE"))
     reports={r["appliance"]:r for r in db.execute("SELECT * FROM device_health")}
     agents={r["appliance"]:r for r in db.execute("SELECT * FROM fleet_agents WHERE appliance IS NOT NULL")}
     for aid,agent in agents.items():
@@ -71,7 +71,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     stats=[health(reports.get(r["id"])) for r in rows]
     updates=sum(bool(d and d.get("updates")=="review_available") for d,_,_ in stats)
     attention=sum(t=="warning" for _,_,t in stats)
-    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("rollouts","Rollouts","↗"),("settings","Settings","⚙")]
+    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("hardware","Hardware","▦"),("rollouts","Rollouts","↗"),("settings","Settings","⚙")]
     current="appliances" if view in ("device","edit","add") else view
     body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">']
     for key,label,icon in nav:body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{icon}</span>{label}</a>')
@@ -126,6 +126,10 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             agent=agents[r["id"]];body.append(chip("Management agent revoked" if agent["revoked"] else "Outbound management agent"))
             if not agent["revoked"]:body.append(post(csrf,"/agent-revoke","Revoke agent",{"agent":agent["id"]}))
         body.append('</div></section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
+        body.append('<section><h2>Remove appliance</h2><p class="muted">Remove from active Fleet, revoke reporting and agent credentials, cancel planned updates. No files or services on the customer server are deleted. Historical records remain private.</p><form method="post" action="/remove-appliance">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Type REMOVE to confirm</span><input name="confirm" required pattern="REMOVE" autocomplete="off"></label><button class="secondary">Remove appliance</button></form></section>')
+    elif view=="hardware":
+        heading("FLEET / PROCUREMENT","Hardware sourcing","Search previous Jobbi hardware reports and request fresh supplier listings.")
+        body.append(hardware.render(db,csrf,params))
     elif view=="discovery":
         heading("FLEET / DISCOVERY","Discover appliances","Find customer-approved SSH aliases using the Mac Mini host worker.",post(csrf,"/scan","Scan reachable appliances",cls="primary") if not latest or latest["state"] not in ("queued","running") else link("Refresh status","discovery"))
         body.append('<section><h2>Enroll a customer appliance</h2><p>Generate a single-use invitation for an appliance on any network. The customer explicitly enables the outbound agent. No SSH or shared Tailscale account is required.</p>'+post(csrf,"/invite","Generate enrollment code",cls="primary")+'</section>')
@@ -145,7 +149,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         for r in rows:
             if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(f'<option value="{r["id"]}" {"selected" if str(r["id"])==target else ""}>{e(r["client"])}</option>')
         body.append('</select></label><button class="primary">Plan release</button></form></section><section><h2>Rollout history</h2>')
-        plans=list(db.execute("SELECT rollout.*,appliances.client FROM rollout JOIN appliances ON appliances.id=rollout.appliance ORDER BY rollout.id DESC"))
+        plans=list(db.execute("SELECT rollout.*,appliances.client FROM rollout JOIN appliances ON appliances.id=rollout.appliance WHERE appliances.removed IS NULL ORDER BY rollout.id DESC"))
         if not plans:empty("No rollout plans","Choose an approved release to create a plan.")
         for r in plans:body.append(f'<div class="history"><div><strong>{e(r["client"])}</strong><p>{e(r["release"])} · {e(r["created"])}</p></div>{chip(r["status"])}{post(csrf,"/cancel-rollout","Cancel",{"id":r["id"]}) if r["status"]=="planned" else ""}</div>')
         body.append('</section>')

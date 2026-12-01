@@ -63,3 +63,22 @@ class OriginTests(unittest.TestCase):
                 self.assertEqual(request("POST","node.example.ts.net:8795",fleet.ORIGIN),403)
                 self.assertEqual(request("POST","127.0.0.1:8795",origin),403)
             finally:server.shutdown();server.server_close();worker.join()
+
+class RemovalTests(unittest.TestCase):
+    def test_remove_revokes_and_excludes(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(fleet,"ROOT",Path(tmp)):
+            with fleet.connect() as db:
+                data={k:[v] for k,v in dict(client="Remove me",location="Test",sold=dt.date.today().isoformat(),support="6",warranty="12",host="jobbi-client-test",ssh_user="jobbi",ssh_port="22",consent="yes").items()}
+                values=fleet.parse_record(data)
+                db.execute("INSERT INTO appliances(client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated) VALUES("+",".join("?" for _ in values)+")",values)
+                fleet.device_health.issue(db,1)
+                fleet.queue(db,"v1")
+                db.commit()
+                with self.assertRaises(ValueError):fleet.remove_appliance(db,1,"no")
+                fleet.remove_appliance(db,1,"REMOVE")
+                self.assertEqual(db.execute("SELECT status FROM rollout").fetchone()[0],"cancelled")
+                self.assertIsNone(db.execute("SELECT 1 FROM device_health").fetchone())
+                self.assertNotIn("Remove me",fleet.page(db))
+                fleet.queue(db,"v2")
+                self.assertEqual(db.execute("SELECT count(*) FROM rollout").fetchone()[0],1)
+                with self.assertRaises(ValueError):fleet.device_health.issue(db,1)

@@ -80,7 +80,7 @@ def work():
                 for a,r in found:
                     discovery.record(db,a,r)
                     # Existing manually registered aliases should not become duplicate drafts.
-                    existing=db.execute("SELECT id FROM appliances WHERE host=? ORDER BY id LIMIT 1",(a,)).fetchone()
+                    existing=db.execute("SELECT id FROM appliances WHERE host=? AND removed IS NULL ORDER BY id LIMIT 1",(a,)).fetchone()
                     if existing:db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=? AND state='draft'",(existing[0],a))
             state="completed";detail=f"Checked {len(approved)} approved aliases; {len(found)} JobbiSoft appliances verified; {len(approved)-len(found)} unreachable, untrusted, or not identified."
     except (OSError,ValueError,sqlite3.Error):

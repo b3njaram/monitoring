@@ -1,0 +1,76 @@
+"""Private read-only sourcing report browser and explicit host-worker requests."""
+import datetime as dt, html, json, os, re
+from pathlib import Path
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode, urlsplit
+
+PROFILES={'core':'Core — 4 TB','family':'Family — 4 TB mirrored','family8':'Family — 8 TB mirrored','plus':'Plus — 32 GB / 8 TB mirrored'}
+REPORT=re.compile(r'(?:core|family|family8|plus)-\d{8}T\d{12}Z')
+HOSTS={'ebay.com','ebay.com.mx','amazon.com','amazon.com.mx','dellrefurbished.com','bhphotovideo.com','cyberpuerta.mx','pcel.com'}
+def e(x):return html.escape(str(x),quote=True)
+def now():return dt.datetime.now(dt.timezone.utc).isoformat()
+def root():return Path(os.environ.get('JOBBI_FLEET_DATA',str(Path.home()/'.local/share/jobbi-fleet')))/'sourcing'
+def schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS hardware_jobs(id INTEGER PRIMARY KEY,profile TEXT NOT NULL,markets TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL,created TEXT NOT NULL,finished TEXT,detail TEXT NOT NULL DEFAULT '')""")
+def request(db,profile,markets,target):
+    if profile not in PROFILES or markets not in ('US','MX','both') or target not in ('US','MX'):raise ValueError('Invalid sourcing request')
+    db.execute('BEGIN IMMEDIATE')
+    if db.execute("SELECT 1 FROM hardware_jobs WHERE state IN ('queued','running')").fetchone():raise ValueError('Search already pending')
+    db.execute("INSERT INTO hardware_jobs(profile,markets,target,state,created) VALUES(?,?,?,'queued',?)",(profile,markets,target,now()))
+def ids():
+    p=root()
+    if not p.is_dir() or p.is_symlink():return []
+    return sorted((x.name for x in p.iterdir() if REPORT.fullmatch(x.name) and x.is_dir() and not x.is_symlink() and (x/'offers.json').is_file() and not (x/'offers.json').is_symlink()),key=lambda x:x.split('-',1)[1],reverse=True)[:100]
+def report(rid):
+    if not REPORT.fullmatch(rid) or rid not in ids():raise ValueError('Invalid report')
+    p=root()/rid/'offers.json'
+    if p.is_symlink() or p.stat().st_size>20_000_000:raise ValueError('Invalid report size')
+    d=json.loads(p.read_text())
+    if not isinstance(d,dict) or not isinstance(d.get('offers'),list):raise ValueError('Invalid sourcing report')
+    return d
+def safe_link(value):
+    if not isinstance(value,str) or len(value)>2000:return ''
+    try:
+        u=urlsplit(value);host=u.hostname or ''
+        return value if u.scheme=='https' and not u.username and not u.password and u.port in (None,443) and any(host==h or host.endswith('.'+h) for h in HOSTS) else ''
+    except ValueError:return ''
+def money(v):
+    try:
+        d=Decimal(str(v))
+        if d.is_finite() and 0<=d<=10000000:return d
+    except InvalidOperation:pass
+    return None
+def filtered(d,market,part,decision):
+    rows=[]
+    for r in d['offers']:
+        if not isinstance(r,dict) or not safe_link(r.get('url')) or r.get('market') not in ('US','MX') or r.get('part') not in ('computer','hdd') or r.get('decision') not in ('candidate','review','reject'):continue
+        if market!='all' and r['market']!=market or part!='all' and r['part']!=part or decision!='all' and r['decision']!=decision:continue
+        rows.append(r)
+    return sorted(rows,key=lambda r:(r['market'],r['part'],money(r.get('price')) if money(r.get('price')) is not None else Decimal('Infinity')))
+def render(db,csrf,params):
+    reports=ids();rid=params.get('report',reports[0] if reports else '')
+    market=params.get('market','all');part=params.get('part','all');decision=params.get('decision','candidate')
+    if market not in ('all','US','MX') or part not in ('all','computer','hdd') or decision not in ('all','candidate','review','reject'):raise ValueError('Invalid filter')
+    def options(items,current):return ''.join(f'<option value="{e(k)}" {"selected" if k==current else ""}>{e(v)}</option>' for k,v in items)
+    job=db.execute('SELECT * FROM hardware_jobs ORDER BY id DESC LIMIT 1').fetchone()
+    a=['<section><h2>Find hardware</h2><p>Uses the existing AIO hardware finder and authorized eBay Browse API on your Mac Mini. Other suppliers are prepared search links unless collection is authorized. No automatic purchases.</p><form class="filters" method="post" action="/hardware-search"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Build</span><select name="profile">'+options(PROFILES.items(),'family')+'</select></label><label class="field"><span>Markets</span><select name="markets">'+options([('both','US & Mexico'),('US','US'),('MX','Mexico')],'both')+'</select></label><label class="field"><span>Target market</span><select name="target">'+options([('US','USD'),('MX','MXN')],'US')+'</select></label><button class="primary">Search hardware</button></form>']
+    if job:a.append('<p>Latest search: '+e(job['state'])+' — '+e(job['detail'] or 'Host worker required. Refresh to see results.')+'</p>')
+    a.append('</section>')
+    if not reports:return ''.join(a)+'<section><h2>No reports imported</h2><p>Configure the host sourcing worker to import the previous AIO reports and process requested searches.</p></section>'
+    d=report(rid)
+    a.append('<section><h2>Saved listings</h2><form class="filters" method="get" action="/"><input type="hidden" name="view" value="hardware"><label class="field"><span>Report</span><select name="report">'+options([(r,r) for r in reports],rid)+'</select></label><label class="field"><span>Market</span><select name="market">'+options([('all','All'),('US','US'),('MX','Mexico')],market)+'</select></label><label class="field"><span>Part</span><select name="part">'+options([('all','All'),('computer','Server'),('hdd','Drive')],part)+'</select></label><label class="field"><span>Screening</span><select name="decision">'+options([(v,v.title()) for v in ('all','candidate','review','reject')],decision)+'</select></label><button class="secondary">Filter</button></form>')
+    rows=filtered(d,market,part,decision)
+    page=int(params.get('page','1'))
+    if not 1<=page<=max(1,(len(rows)+49)//50):raise ValueError('Invalid page')
+    a.append('<p class="muted">'+str(len(rows))+' matching leads. Prices are not landed costs; verify exact configuration, shipping, taxes and warranty. USD and MXN are sorted separately.</p><div class="cards">')
+    for r in rows[(page-1)*50:page*50]:
+        price=money(r.get('price'));shipping=money(r.get('shipping'))
+        a.append('<article class="appliance"><h3>'+e(str(r.get('title',''))[:300])+'</h3><p>'+e(r['market']+' · '+str(r.get('supplier',''))+' · '+str(r.get('condition','')))+'</p><p><strong>'+e((str(price)+' '+str(r.get('currency',''))) if price is not None else 'Price unknown')+'</strong> · Shipping '+e(str(shipping) if shipping is not None else 'unverified')+'</p><p class="muted">'+e(str(r.get('decision'))+' · '+str(r.get('reason',''))[:400])+'</p><a class="button secondary" rel="noopener noreferrer" target="_blank" href="'+e(safe_link(r['url']))+'">Open listing</a></article>')
+    a.append('</div>')
+    for n,label in ((page-1,'Previous'),(page+1,'Next')):
+        if 1<=n<=max(1,(len(rows)+49)//50):a.append('<a class="button secondary" href="/?'+e(urlencode(dict(view='hardware',report=rid,market=market,part=part,decision=decision,page=n)))+'">'+label+'</a>')
+    a.append('</section><section><h2>Provider coverage</h2>')
+    for entry in d.get('coverage',[])[:100]:
+        if isinstance(entry,list):a.append('<p class="muted">'+e(' · '.join(str(x)[:250] for x in entry))+'</p>')
+    a.append('</section>')
+    return ''.join(a)

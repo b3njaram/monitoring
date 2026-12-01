@@ -7,7 +7,7 @@ def schema(db):
     appliance INTEGER PRIMARY KEY, token_hash TEXT NOT NULL, expires TEXT NOT NULL,
     report TEXT, received TEXT)""")
 def issue(db,appliance):
-    if not db.execute("SELECT 1 FROM appliances WHERE id=?",(appliance,)).fetchone():raise ValueError("Unknown appliance")
+    if not db.execute("SELECT 1 FROM appliances WHERE id=? AND removed IS NULL",(appliance,)).fetchone():raise ValueError("Unknown appliance")
     token=secrets.token_urlsafe(32)
     db.execute("INSERT INTO device_health(appliance,token_hash,expires) VALUES(?,?,?) ON CONFLICT(appliance) DO UPDATE SET token_hash=excluded.token_hash,expires=excluded.expires,report=NULL,received=NULL",(appliance,hashlib.sha256(token.encode()).hexdigest(),(now()+dt.timedelta(days=90)).isoformat()))
     return token
