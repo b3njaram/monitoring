@@ -4,7 +4,7 @@ import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re,
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
-import device_health, discovery, fleet_ui, enrollment
+import device_health, discovery, fleet_ui, enrollment, hardware
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -35,6 +35,10 @@ def connect():
     device_health.schema(db)
     discovery.schema(db)
     enrollment.schema(db)
+    hardware.schema(db)
+    if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
+        db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
+    db.commit()
     return db
 def add_months(day,n):
     year,month=divmod(day.year*12+day.month-1+n,12)
@@ -64,9 +68,21 @@ def ssh_command(row):
     return shlex.join(args+[row["ssh_user"]+"@"+row["host"]])
 def queue(db,release,target=None):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}",release):raise ValueError("Invalid release identifier")
-    for r in db.execute("SELECT * FROM appliances WHERE consent=1"):
+    for r in db.execute("SELECT * FROM appliances WHERE consent=1 AND removed IS NULL"):
         if (target is None or r["id"]==target) and remaining(r["sold"],r["support"])[1]>=0 and r["host"] and r["release"]!=release:
             db.execute("INSERT OR IGNORE INTO rollout(appliance,release,status,created) VALUES(?,?,?,?)",(r["id"],release,"planned",dt.datetime.now(dt.timezone.utc).isoformat()))
+def remove_appliance(db,rid,confirmed):
+    if confirmed!='REMOVE':raise ValueError("Explicit removal confirmation required")
+    db.execute("BEGIN IMMEDIATE")
+    row=db.execute("SELECT * FROM appliances WHERE id=? AND removed IS NULL",(rid,)).fetchone()
+    if not row:raise ValueError("Unknown appliance")
+    # Keep a tombstone to avoid reusing device IDs or losing rollout history.
+    device_health.revoke(db,rid)
+    for agent in db.execute("SELECT id FROM fleet_agents WHERE appliance=?",(rid,)).fetchall():enrollment.revoke(db,agent[0])
+    db.execute("UPDATE enrollment_invites SET revoked=1 WHERE device IN (SELECT id FROM fleet_agents WHERE appliance=?)",(rid,))
+    db.execute("UPDATE rollout SET status='cancelled' WHERE appliance=? AND status='planned'",(rid,))
+    db.execute("UPDATE discovered SET state='dismissed' WHERE appliance=? OR (alias=? AND ?<>'')",(rid,row['host'],row['host']))
+    db.execute("UPDATE appliances SET removed=?,consent=0 WHERE id=?",(discovery.now(),rid))
 def esc(x):return html.escape(str(x),quote=True)
 def field(k,label,v="",kind="text"):
     return f'<label>{esc(label)}<input name="{k}" type="{kind}" value="{esc(v)}"></label>'
@@ -134,6 +150,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     values=parse_record(f);rid=f.get("id",[""])[0]
                     cols="client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated"
                     if rid:
+                        if not db.execute("SELECT 1 FROM appliances WHERE id=? AND removed IS NULL",(int(rid),)).fetchone():raise ValueError("Unknown appliance")
                         db.execute("UPDATE appliances SET "+",".join(c+"=?" for c in cols.split(","))+" WHERE id=?",(*values,int(rid)))
                         if not values[14]:db.execute("UPDATE rollout SET status='cancelled' WHERE appliance=? AND status='planned'",(int(rid),))
                     else:
@@ -146,6 +163,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             enrollment.attach(db,alias,cur.lastrowid)
                             db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
+                elif self.path=="/remove-appliance":
+                    remove_appliance(db,int(f.get("id",[""])[0]),f.get("confirm",[""])[0])
+                elif self.path=="/hardware-search":
+                    hardware.request(db,f.get("profile",[""])[0],f.get("markets",[""])[0],f.get("target",[""])[0])
                 elif self.path=="/invite":
                     code=enrollment.invite(db);db.commit()
                     self.send(200,'<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fleet.css"><main><section><h2>One-time enrollment invitation</h2><p>Valid for 24 hours. Give only to the intended customer through a trusted channel. This permits health reporting only.</p><code>'+esc(code)+'</code><a class="button" href="/?view=discovery">Return to discovery</a></section></main>');return
@@ -163,12 +184,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 elif self.path=="/queue":
                     target=f.get("target",[""])[0]
                     if target:
-                        device=db.execute("SELECT * FROM appliances WHERE id=?",(int(target),)).fetchone()
+                        device=db.execute("SELECT * FROM appliances WHERE id=? AND removed IS NULL",(int(target),)).fetchone()
                         if not device or not device["consent"] or not device["host"] or remaining(device["sold"],device["support"])[1]<0:raise ValueError("Appliance is not eligible")
                     queue(db,f.get("release",[""])[0],int(target) if target else None)
                 elif self.path=="/scan":
                     target=f.get("target",[""])[0]
-                    if target and not db.execute("SELECT 1 FROM appliances WHERE host=? AND consent=1",(target,)).fetchone():raise ValueError("Not authorized")
+                    if target and not db.execute("SELECT 1 FROM appliances WHERE host=? AND consent=1 AND removed IS NULL",(target,)).fetchone():raise ValueError("Not authorized")
                     discovery.request(db,target)
                 elif self.path=="/dismiss":
                     alias=f.get("alias",[""])[0]
@@ -182,7 +203,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if not 0<=value<=120:raise ValueError("Invalid coverage")
                         db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            views={"/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
+            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():
