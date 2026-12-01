@@ -89,3 +89,5 @@ Before publishing an agent receiver, set `FLEET_RECEIVER_MODE=agent-only` in the
 ## Hardware sourcing and appliance removal
 
 The Hardware section uses the existing AIO sourcing reports. On the host, run `bash install-hardware-worker.sh /absolute/path/to/AIO` after setting up AIO's existing DealCompare virtualenv and credentials. The timer imports saved reports and only searches when an administrator explicitly requests a search; it does not buy anything. All credentials stay on the host. Remove an appliance from its detail page by typing REMOVE; this revokes both reporting credentials, cancels pending rollouts and keeps an inactive historical record. No customer files are deleted.
+
+For a customer-specific search, export the JSON configuration from the quote calculator, then paste it into Hardware → Match a customer quote. Fleet recalculates the workload and proposes an existing sourcing profile only when storage and RAM fit. The quote is not stored or sent to suppliers. Custom requirements and customer-supplied hardware are explicitly marked for review; the final CPU, SSD, graphics and bay compatibility must be checked before purchasing.

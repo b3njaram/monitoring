@@ -165,6 +165,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
                 elif self.path=="/remove-appliance":
                     remove_appliance(db,int(f.get("id",[""])[0]),f.get("confirm",[""])[0])
+                elif self.path=="/hardware-match":
+                    match=hardware.match_quote(f.get("quote",[""])[0])
+                    self.send(200,page(db,"hardware",{"_quote_match":match}));return
                 elif self.path=="/hardware-search":
                     hardware.request(db,f.get("profile",[""])[0],f.get("markets",[""])[0],f.get("target",[""])[0])
                 elif self.path=="/invite":
