@@ -25,3 +25,18 @@ class HardwareTests(unittest.TestCase):
                 self.assertEqual(hardware.ids(),[report.name])
                 self.assertEqual(hardware.report(report.name)['offers'],[])
                 with self.assertRaises(ValueError):hardware.report('../outside')
+
+    def test_quote_matching_recalculates_and_rejects_undersizing(self):
+        import json
+        quote=dict(schema=1,region='MX',apps=['music'],requestedTB=4,mirror=False,ramGB=8,customerHardware=False,recommendedHardware={'cores':1,'ram':1})
+        m=hardware.match_quote(json.dumps(quote))
+        self.assertEqual((m['profile'],m['cores'],m['ram'],m['ssd']),('core',4,8,256))
+        m=hardware.match_quote(json.dumps(dict(quote,apps=['movies','photos'],requestedTB=8,mirror=True)))
+        self.assertEqual((m['profile'],m['cores'],m['ram'],m['ssd']),('family8',8,16,512))
+        self.assertIsNone(hardware.match_quote(json.dumps(dict(quote,requestedTB=12)))['profile'])
+        self.assertIsNone(hardware.match_quote(json.dumps(dict(quote,customerHardware=True)))['profile'])
+        self.assertIsNone(hardware.match_quote(json.dumps(dict(quote,apps=['movies','photos'])))['profile'])
+        for bad in (dict(quote,apps=['unknown']),dict(quote,ramGB=True),dict(quote,mirror='false'),dict(quote,apps=['music','music'])):
+            with self.assertRaises(ValueError):hardware.match_quote(json.dumps(bad))
+        self.assertIn('Search matching profile',hardware.match_panel(m,'fixture'))
+        self.assertIn('No existing sourcing profile',hardware.match_panel(hardware.match_quote(json.dumps(dict(quote,requestedTB=12))),'fixture'))

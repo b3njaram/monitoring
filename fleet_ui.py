@@ -129,7 +129,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append('<section><h2>Remove appliance</h2><p class="muted">Remove from active Fleet, revoke reporting and agent credentials, cancel planned updates. No files or services on the customer server are deleted. Historical records remain private.</p><form method="post" action="/remove-appliance">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Type REMOVE to confirm</span><input name="confirm" required pattern="REMOVE" autocomplete="off"></label><button class="secondary">Remove appliance</button></form></section>')
     elif view=="hardware":
         heading("FLEET / PROCUREMENT","Hardware sourcing","Search previous Jobbi hardware reports and request fresh supplier listings.")
-        body.append(hardware.render(db,csrf,params))
+        body.append(hardware.render(db,csrf,params,params.get('_quote_match')))
     elif view=="discovery":
         heading("FLEET / DISCOVERY","Discover appliances","Find customer-approved SSH aliases using the Mac Mini host worker.",post(csrf,"/scan","Scan reachable appliances",cls="primary") if not latest or latest["state"] not in ("queued","running") else link("Refresh status","discovery"))
         body.append('<section><h2>Enroll a customer appliance</h2><p>Generate a single-use invitation for an appliance on any network. The customer explicitly enables the outbound agent. No SSH or shared Tailscale account is required.</p>'+post(csrf,"/invite","Generate enrollment code",cls="primary")+'</section>')

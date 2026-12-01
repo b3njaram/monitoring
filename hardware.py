@@ -47,13 +47,48 @@ def filtered(d,market,part,decision):
         if market!='all' and r['market']!=market or part!='all' and r['part']!=part or decision!='all' and r['decision']!=decision:continue
         rows.append(r)
     return sorted(rows,key=lambda r:(r['market'],r['part'],money(r.get('price')) if money(r.get('price')) is not None else Decimal('Infinity')))
-def render(db,csrf,params):
+# Keep the quote estimator's workload model in sync with AIO quote/app.js.
+WORKLOAD={'music':(2,2,2),'movies':(6,4,4),'photos':(6,8,2),'files':(4,3,2),
+          'passwords':(2,.5,0),'tasks':(2,1,0),'dns':(2,.5,0),'remote':(2,.5,0),'monitor':(2,1,0)}
+def match_quote(raw):
+    if not isinstance(raw,str) or len(raw)>10000:raise ValueError('Invalid quote export')
+    q=json.loads(raw)
+    if not isinstance(q,dict) or type(q.get('schema')) is not int or q['schema']!=1:raise ValueError('Invalid quote schema')
+    apps=q.get('apps')
+    if not isinstance(apps,list) or len(apps)>len(WORKLOAD) or any(not isinstance(x,str) or x not in WORKLOAD for x in apps) or len(set(apps))!=len(apps):raise ValueError('Invalid app selection')
+    region=q.get('region');tb=q.get('requestedTB');ram=q.get('ramGB');mirror=q.get('mirror');own=q.get('customerHardware')
+    if region not in ('US','MX') or type(tb) is not int or not 1<=tb<=100 or type(ram) is not int or ram not in (8,16,32,64,128) or type(mirror) is not bool or type(own) is not bool:raise ValueError('Invalid hardware specification')
+    loads=[WORKLOAD[x] for x in apps]
+    cores=max([4]+[x[0] for x in loads]+[8 if {'movies','photos'}<=set(apps) else 4])
+    budget=3+sum(x[1] for x in loads)
+    required_ram=8 if budget<=8 else 16 if budget<=16 else 32
+    ram=max(ram,required_ram)
+    ssd=512 if 'movies' in apps or 'photos' in apps else 256
+    estimate=max(1,sum(x[2] for x in loads))
+    profile=None
+    if not own and tb>=estimate:
+        if mirror and tb<=8 and ram<=32:profile='plus' if ram>16 else ('family' if tb<=4 else 'family8')
+        elif not mirror and tb<=4 and ram<=16:profile='core'
+    return dict(apps=apps,region=region,tb=tb,ram=ram,cores=cores,ssd=ssd,estimate=estimate,mirror=mirror,own=own,profile=profile)
+
+def match_panel(match,csrf):
+    a=['<section><h2>Match a customer quote</h2><p class="muted">Paste the contents of the JSON configuration exported by quote.jobbisoft.com.mx. This is a private preview; the quote is not stored.</p><form method="post" action="/hardware-match"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Quote JSON</span><textarea name="quote" rows="6" maxlength="10000" required></textarea></label><button class="primary">Match hardware</button></form>']
+    if match:
+        m=match
+        a.append('<h3>Required hardware</h3><p>'+e(', '.join(m['apps']) or 'Dashboard only')+'</p><p><strong>'+e(str(m['cores'])+' physical CPU cores · '+str(m['ram'])+' GB RAM · '+str(m['ssd'])+' GB system SSD · '+str(m['tb'])+' TB usable data')+'</strong></p><p>'+e(('Intel UHD 630 or newer with Quick Sync; validate acceleration.' if m['ssd']==512 else 'Basic integrated graphics; no discrete GPU required.')+(' Mirrored drives.' if m['mirror'] else ' No mirror.'))+'</p>')
+        if m['tb']<m['estimate']:a.append('<p>Requested storage is below the workload estimate of '+str(m['estimate'])+' TB. Review the actual library before sourcing.</p>')
+        if m['profile']:
+            a.append('<p>Closest sourcing profile: <strong>'+e(PROFILES[m['profile']])+'</strong>. These are leads, not confirmed matches. Check physical CPU cores, SSD, RAM, bays, power and exact graphics before ordering; the preset may include more storage than requested.</p><form method="post" action="/hardware-search"><input type="hidden" name="csrf" value="'+e(csrf)+'"><input type="hidden" name="profile" value="'+e(m['profile'])+'"><input type="hidden" name="markets" value="both"><input type="hidden" name="target" value="'+e(m['region'])+'"><button class="primary">Search matching profile</button></form>')
+        else:a.append('<p>'+('Customer supplies hardware: verify it against the requirements above.' if m['own'] else 'No existing sourcing profile covers these requirements. Request a custom hardware quote; do not order an undersized preset.')+'</p>')
+    return ''.join(a)+'</section>'
+
+def render(db,csrf,params,match=None):
     reports=ids();rid=params.get('report',reports[0] if reports else '')
     market=params.get('market','all');part=params.get('part','all');decision=params.get('decision','candidate')
     if market not in ('all','US','MX') or part not in ('all','computer','hdd') or decision not in ('all','candidate','review','reject'):raise ValueError('Invalid filter')
     def options(items,current):return ''.join(f'<option value="{e(k)}" {"selected" if k==current else ""}>{e(v)}</option>' for k,v in items)
     job=db.execute('SELECT * FROM hardware_jobs ORDER BY id DESC LIMIT 1').fetchone()
-    a=['<section><h2>Find hardware</h2><p>Uses the existing AIO hardware finder and authorized eBay Browse API on your Mac Mini. Other suppliers are prepared search links unless collection is authorized. No automatic purchases.</p><form class="filters" method="post" action="/hardware-search"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Build</span><select name="profile">'+options(PROFILES.items(),'family')+'</select></label><label class="field"><span>Markets</span><select name="markets">'+options([('both','US & Mexico'),('US','US'),('MX','Mexico')],'both')+'</select></label><label class="field"><span>Target market</span><select name="target">'+options([('US','USD'),('MX','MXN')],'US')+'</select></label><button class="primary">Search hardware</button></form>']
+    a=[match_panel(match,csrf),'<section><h2>Find hardware</h2><p>Uses the existing AIO hardware finder and authorized eBay Browse API on your Mac Mini. Other suppliers are prepared search links unless collection is authorized. No automatic purchases.</p><form class="filters" method="post" action="/hardware-search"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Build</span><select name="profile">'+options(PROFILES.items(),'family')+'</select></label><label class="field"><span>Markets</span><select name="markets">'+options([('both','US & Mexico'),('US','US'),('MX','Mexico')],'both')+'</select></label><label class="field"><span>Target market</span><select name="target">'+options([('US','USD'),('MX','MXN')],'US')+'</select></label><button class="primary">Search hardware</button></form>']
     if job:a.append('<p>Latest search: '+e(job['state'])+' — '+e(job['detail'] or 'Host worker required. Refresh to see results.')+'</p>')
     a.append('</section>')
     if not reports:return ''.join(a)+'<section><h2>No reports imported</h2><p>Configure the host sourcing worker to import the previous AIO reports and process requested searches.</p></section>'
