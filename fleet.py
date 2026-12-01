@@ -112,7 +112,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(200,Path(__file__).with_name(name).read_text(),mime=mime);return
         if parsed.path!="/":self.send(404);return
         try:
-            params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items()}
+            params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items() if not k.startswith("_")}
             with connect() as db:self.send(200,page(db,params.get("view","overview"),params))
         except ValueError:self.send(404,"Unknown page or appliance.")
 
