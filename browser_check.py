@@ -26,6 +26,15 @@ with sync_playwright() as p:
         page.screenshot(path=str(out/f"editor-{width}.png"),full_page=True)
         page.get_by_role("button",name="Save appliance").click()
         page.get_by_role("heading",name=f"Fixture {width}").wait_for()
+        page.get_by_role("link",name="Open",exact=True).last.click()
+        page.get_by_role("heading",name="Remove appliance").wait_for()
+        page.locator('input[name="confirm"]').fill("REMOVE")
+        page.get_by_role("button",name="Remove appliance",exact=True).click()
+        page.get_by_role("heading",name="Appliances",exact=True).wait_for()
+        assert page.get_by_role("heading",name=f"Fixture {width}").count()==0
+        page.get_by_role("link",name="Hardware",exact=True).click()
+        page.get_by_role("heading",name="Hardware sourcing").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Hardware overflow at {width}"
         page.get_by_role("link",name="Discovery",exact=True).click()
         page.get_by_role("heading",name="Discover appliances").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Discovery overflow at {width}"

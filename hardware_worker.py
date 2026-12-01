@@ -14,6 +14,8 @@ def sync(source,dest):
         if src.is_symlink() or not src.is_file() or src.stat().st_size>20_000_000:continue
         out=dest/p.name;out.mkdir(mode=0o700,exist_ok=True)
         if out.is_symlink():raise ValueError('Invalid report directory')
+        existing=out/'offers.json'
+        if existing.is_file() and not existing.is_symlink() and existing.stat().st_size==src.stat().st_size:continue
         temp=out/'.offers.tmp'
         if temp.exists() or temp.is_symlink():temp.unlink()
         with temp.open('xb') as f:f.write(src.read_bytes())
