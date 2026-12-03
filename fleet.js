@@ -19,3 +19,6 @@ for(const form of document.querySelectorAll('.editor')){
   show(0);
 }
 for(const button of document.querySelectorAll('[data-copy]'))button.addEventListener('click',async()=>{const text=document.getElementById(button.dataset.copy)?.textContent;if(!text)return;try{await navigator.clipboard.writeText(text);button.textContent='Copied';}catch{button.textContent='Select the command above';}});
+
+const quoteInput=document.getElementById('quote-input'),pasteQuote=document.getElementById('paste-quote');
+if(quoteInput&&pasteQuote)pasteQuote.addEventListener('click',async()=>{const status=document.getElementById('paste-status');quoteInput.focus();try{const value=await navigator.clipboard.readText();if(!value){status.textContent='Clipboard is empty. Copy the JSON first.';return}if(value.length>quoteInput.maxLength){status.textContent='Configuration is too long. Copy only the JSON.';return}quoteInput.value=value;status.textContent='JSON pasted. Click Match hardware.'}catch{status.textContent='Use Ctrl+V, Cmd+V or your device’s Paste action in the field above.';quoteInput.focus()}});

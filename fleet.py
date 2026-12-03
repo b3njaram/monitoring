@@ -166,8 +166,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 elif self.path=="/remove-appliance":
                     remove_appliance(db,int(f.get("id",[""])[0]),f.get("confirm",[""])[0])
                 elif self.path=="/hardware-match":
-                    match=hardware.match_quote(f.get("quote",[""])[0])
-                    self.send(200,page(db,"hardware",{"_quote_match":match}));return
+                    raw=f.get("quote",[""])[0]
+                    try:match=hardware.match_quote(raw)
+                    except ValueError:
+                        self.send(400,page(db,"hardware",{"_quote_raw":raw[:10000],"_quote_error":"Invalid configuration JSON. Copy the JSON from the quote website and check that the whole object was pasted."}));return
+                    self.send(200,page(db,"hardware",{"_quote_match":match,"_quote_raw":raw}));return
                 elif self.path=="/hardware-search":
                     hardware.request(db,f.get("profile",[""])[0],f.get("markets",[""])[0],f.get("target",[""])[0])
                 elif self.path=="/invite":

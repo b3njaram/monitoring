@@ -1,5 +1,5 @@
 """Exercise actual responsive UI through the running container."""
-import os
+import os,json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 out=Path("browser-results");out.mkdir(exist_ok=True)
@@ -34,6 +34,23 @@ with sync_playwright() as p:
         assert page.get_by_role("heading",name=f"Fixture {width}").count()==0
         page.get_by_role("link",name="Hardware",exact=True).click()
         page.get_by_role("heading",name="Hardware sourcing").wait_for()
+        q=dict(schema=1,region="US",apps=["music","movies","photos","files","passwords","tasks","dns","remote","monitor"],requestedTB=4,mirror=False,ramGB=16,ssdGB=256,customerHardware=False,supportMonths=6)
+        raw=json.dumps(q,indent=2)
+        field=page.locator("#quote-input");field.fill(raw)
+        assert field.input_value()==raw
+        context.grant_permissions(["clipboard-read","clipboard-write"])
+        page.evaluate("(value)=>navigator.clipboard.writeText(value)",raw)
+        field.fill("");page.locator("#paste-quote").click()
+        from playwright.sync_api import expect
+        expect(field).to_have_value(raw)
+        page.get_by_role("button",name="Match hardware",exact=True).click()
+        expect(page.get_by_role("heading",name="Selected hardware")).to_be_visible()
+        assert "6 physical CPU cores · 16 GB RAM · 256 GB system SSD · 4 TB usable data" in page.locator("main").inner_text()
+        assert page.get_by_role("button",name="Search matching profile").is_visible()
+        field=page.locator("#quote-input");field.fill("{invalid")
+        page.get_by_role("button",name="Match hardware",exact=True).click()
+        expect(page.locator(".quote-error")).to_be_visible()
+        expect(page.locator("#quote-input")).to_have_value("{invalid")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Hardware overflow at {width}"
         page.get_by_role("link",name="Discovery",exact=True).click()
         page.get_by_role("heading",name="Discover appliances").wait_for()
