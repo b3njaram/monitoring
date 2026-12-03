@@ -74,12 +74,14 @@ def match_quote(raw):
     legacy_ssd=rec.get('ssdGB',256) if isinstance(rec,dict) else 256
     ssd=q.get('ssdGB',legacy_ssd)
     if type(ssd) is not int or ssd not in (256,512):raise ValueError('Invalid system SSD selection')
+    support=q.get('supportMonths',6)
+    if type(support) is not int or support not in (6,12):raise ValueError('Invalid support term')
     estimate=tb
     profile=None
     if not own:
         if mirror and tb<=8 and ram<=32:profile='plus' if ram>16 else ('family' if tb<=4 else 'family8')
         elif not mirror and tb<=4 and ram<=16:profile='core'
-    return dict(apps=apps,region=region,tb=tb,ram=ram,cores=cores,ssd=ssd,estimate=estimate,mirror=mirror,own=own,profile=profile,required_ram=required_ram,media=media)
+    return dict(apps=apps,region=region,tb=tb,ram=ram,cores=cores,ssd=ssd,estimate=estimate,mirror=mirror,own=own,profile=profile,required_ram=required_ram,media=media,support=support)
 
 def match_panel(match,csrf,raw='',error=''):
     a=['<section><h2>Match a customer quote</h2><p class="muted">Copy the configuration JSON on quote.jobbisoft.com.mx and paste it below. This is a private preview; the quote is not stored.</p><form method="post" action="/hardware-match"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Quote JSON</span><textarea id="quote-input" name="quote" rows="9" maxlength="10000" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste configuration JSON here" required>'+e(raw)+'</textarea></label><div class="actions"><button id="paste-quote" type="button" class="secondary">Paste JSON</button><button class="primary">Match hardware</button></div><p id="paste-status" role="status"></p></form>']
@@ -93,13 +95,22 @@ def match_panel(match,csrf,raw='',error=''):
         else:a.append('<p>'+('Customer supplies hardware: verify it against the requirements above.' if m['own'] else 'No existing sourcing profile covers these requirements. Request a custom hardware quote; do not order an undersized preset.')+'</p>')
     return ''.join(a)+'</section>'
 
+def final_quote_panel(match=None):
+    m=match or {}
+    region=m.get('region','US')
+    support=m.get('support',6)
+    qty=0 if m.get('own') else 2 if m.get('mirror') else 1
+    own='0' if m.get('own') else ''
+    spec=(str(m['cores'])+' cores / '+str(m['ram'])+' GB RAM / '+str(m['ssd'])+' GB SSD / '+str(m['tb'])+' TB usable'+(' mirrored' if m['mirror'] else '')) if match else 'No configuration matched yet; verify requested hardware manually.'
+    return '<section id="final-quote"><h2>Final customer quote</h2><p id="final-spec">'+e(spec)+'</p><p class="muted">Select listings below or enter verified costs. Conversion uses the estimate of 17.5 MXN per USD; edit to actual costs. Nothing is ordered or saved automatically.</p><div class="final-grid"><label class="field"><span>Currency</span><select id="final-currency"><option value="USD"'+(' selected' if region=='US' else '')+'>USD</option><option value="MXN"'+(' selected' if region=='MX' else '')+'>MXN</option></select></label><label class="field"><span>Support months</span><select id="final-support"><option value="6"'+(' selected' if support==6 else '')+'>6</option><option value="12"'+(' selected' if support==12 else '')+'>12</option></select></label><label class="field"><span>Complete computer cost (RAM + SSD included)</span><input id="final-computer" type="number" min="0" max="10000000" step="0.01" value="'+own+'" placeholder="Actual price"><small id="final-computer-source"></small></label><label class="field"><span>Data drive unit cost</span><input id="final-drive" type="number" min="0" max="10000000" step="0.01" value="'+own+'" placeholder="Actual price"><small id="final-drive-source"></small></label><label class="field"><span>Number of drives</span><input id="final-qty" type="number" min="0" max="40" step="1" value="'+str(qty)+'"></label><label class="field"><span>Total acquisition shipping, tax and other costs</span><input id="final-extra" type="number" min="0" max="10000000" step="0.01" placeholder="Enter 0 if none"></label></div><p class="muted">Include any RAM/SSD upgrades in the computer cost. Verify checkout prices, shipping, taxes, quantities, compatibility, condition and warranty.</p><dl class="final-totals"><dt>Hardware acquisition cost</dt><dd id="final-hardware">—</dd><dt>Hardware markup (12%)</dt><dd id="final-markup">—</dd><dt>Installation and support</dt><dd id="final-service">—</dd><dt>Customer total before applicable sales tax or delivery</dt><dd id="final-total">—</dd></dl><label class="field final-confirm"><input type="checkbox" id="final-confirm"> I verified all costs and the selected configuration.</label><button type="button" class="primary" id="final-copy" disabled>Copy final quote</button><p id="final-status" role="status"></p><textarea id="final-output" rows="6" readonly aria-label="Final quote text" hidden></textarea></section>'
+
 def render(db,csrf,params,match=None):
     reports=ids();rid=params.get('report',reports[0] if reports else '')
     market=params.get('market','all');part=params.get('part','all');decision=params.get('decision','candidate')
     if market not in ('all','US','MX') or part not in ('all','computer','hdd') or decision not in ('all','candidate','review','reject'):raise ValueError('Invalid filter')
     def options(items,current):return ''.join(f'<option value="{e(k)}" {"selected" if k==current else ""}>{e(v)}</option>' for k,v in items)
     job=db.execute('SELECT * FROM hardware_jobs ORDER BY id DESC LIMIT 1').fetchone()
-    a=[match_panel(match,csrf,params.get('_quote_raw',''),params.get('_quote_error','')),'<section><h2>Find hardware</h2><p>Uses the existing AIO hardware finder and authorized eBay Browse API on your Mac Mini. Other suppliers are prepared search links unless collection is authorized. No automatic purchases.</p><form class="filters" method="post" action="/hardware-search"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Build</span><select name="profile">'+options(PROFILES.items(),'family')+'</select></label><label class="field"><span>Markets</span><select name="markets">'+options([('both','US & Mexico'),('US','US'),('MX','Mexico')],'both')+'</select></label><label class="field"><span>Target market</span><select name="target">'+options([('US','USD'),('MX','MXN')],'US')+'</select></label><button class="primary">Search hardware</button></form>']
+    a=[match_panel(match,csrf,params.get('_quote_raw',''),params.get('_quote_error','')),final_quote_panel(match),'<section><h2>Find hardware</h2><p>Uses the existing AIO hardware finder and authorized eBay Browse API on your Mac Mini. Other suppliers are prepared search links unless collection is authorized. No automatic purchases.</p><form class="filters" method="post" action="/hardware-search"><input type="hidden" name="csrf" value="'+e(csrf)+'"><label class="field"><span>Build</span><select name="profile">'+options(PROFILES.items(),'family')+'</select></label><label class="field"><span>Markets</span><select name="markets">'+options([('both','US & Mexico'),('US','US'),('MX','Mexico')],'both')+'</select></label><label class="field"><span>Target market</span><select name="target">'+options([('US','USD'),('MX','MXN')],'US')+'</select></label><button class="primary">Search hardware</button></form>']
     if job:a.append('<p>Latest search: '+e(job['state'])+' — '+e(job['detail'] or 'Host worker required. Refresh to see results.')+'</p>')
     a.append('</section>')
     if not reports:return ''.join(a)+'<section><h2>No reports imported</h2><p>Configure the host sourcing worker to import the previous AIO reports and process requested searches.</p></section>'
@@ -111,7 +122,11 @@ def render(db,csrf,params,match=None):
     a.append('<p class="muted">'+str(len(rows))+' matching leads. Prices are not landed costs; verify exact configuration, shipping, taxes and warranty. USD and MXN are sorted separately.</p><div class="cards">')
     for r in rows[(page-1)*50:page*50]:
         price=money(r.get('price'));shipping=money(r.get('shipping'))
-        a.append('<article class="appliance"><h3>'+e(str(r.get('title',''))[:300])+'</h3><p>'+e(r['market']+' · '+str(r.get('supplier',''))+' · '+str(r.get('condition','')))+'</p><p><strong>'+e((str(price)+' '+str(r.get('currency',''))) if price is not None else 'Price unknown')+'</strong> · Shipping '+e(str(shipping) if shipping is not None else 'unverified')+'</p><p class="muted">'+e(str(r.get('decision'))+' · '+str(r.get('reason',''))[:400])+'</p><a class="button secondary" rel="noopener noreferrer" target="_blank" href="'+e(safe_link(r['url']))+'">Open listing</a></article>')
+        use=''
+        currency=r.get('currency')
+        if price is not None and currency in ('USD','MXN') and r['decision']!='reject':
+            use='<button type="button" class="secondary use-listing" data-part="'+e(r['part'])+'" data-price="'+e(str(price))+'" data-currency="'+e(currency)+'" data-title="'+e(str(r.get('title',''))[:300])+'" data-shipping="'+e(str(shipping) if shipping is not None else 'unknown')+'">Use in final quote</button>'
+        a.append('<article class="appliance"><h3>'+e(str(r.get('title',''))[:300])+'</h3><p>'+e(r['market']+' · '+str(r.get('supplier',''))+' · '+str(r.get('condition','')))+'</p><p><strong>'+e((str(price)+' '+str(r.get('currency',''))) if price is not None else 'Price unknown')+'</strong> · Shipping '+e(str(shipping) if shipping is not None else 'unverified')+'</p><p class="muted">'+e(str(r.get('decision'))+' · '+str(r.get('reason',''))[:400])+'</p><a class="button secondary" rel="noopener noreferrer" target="_blank" href="'+e(safe_link(r['url']))+'">Open listing</a>'+use+'</article>')
     a.append('</div>')
     for n,label in ((page-1,'Previous'),(page+1,'Next')):
         if 1<=n<=max(1,(len(rows)+49)//50):a.append('<a class="button secondary" href="/?'+e(urlencode(dict(view='hardware',report=rid,market=market,part=part,decision=decision,page=n)))+'">'+label+'</a>')
