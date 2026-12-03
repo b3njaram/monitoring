@@ -99,8 +99,7 @@ Description=Dedicated JobbiSoft support relay
 After=network.target
 [Service]
 Type=simple
-RuntimeDirectory=sshd
-RuntimeDirectoryMode=0755
+ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
 ExecStart=/usr/sbin/sshd -D -e -f {ROOT}/sshd_config
 Restart=on-failure
 [Install]
