@@ -9,3 +9,4 @@
 !fleet.js
 !enrollment.py
 !hardware.py
+!ssh_support.py
