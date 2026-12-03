@@ -1,15 +1,17 @@
 """Support metadata only. Fleet never starts a tunnel or runs a shell."""
 import datetime as dt, hmac, os, re, shlex
 import enrollment
+from provision_relay import key
 def settings():
     host=os.environ.get('JOBBI_SSH_RELAY_HOST','')
     user=os.environ.get('JOBBI_SSH_JUMP_USER','')
     port=os.environ.get('JOBBI_SSH_RELAY_PORT','22')
-    if not re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,250}',host) or '..' in host or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}',user) or user=='root' or not port.isdigit() or not 1<=int(port)<=65535:return None
+    if not re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,250}',host) or '..' in host or (user and (not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}',user) or user=='root')) or not port.isdigit() or not 1<=int(port)<=65535:return None
     return host,user,int(port)
 def schema(db):
     db.execute('CREATE TABLE IF NOT EXISTS ssh_assignments (agent TEXT PRIMARY KEY, forward_port INTEGER UNIQUE NOT NULL, support_user TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_sessions (agent TEXT PRIMARY KEY, expires TEXT NOT NULL, received TEXT NOT NULL)')
+    db.execute('CREATE TABLE IF NOT EXISTS ssh_provisioned (agent TEXT PRIMARY KEY, jump_user TEXT NOT NULL, relay_host_key TEXT NOT NULL, appliance_host_key TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_events (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL)')
 def event(db,agent,kind):
     db.execute('INSERT INTO ssh_events(agent,event,at) VALUES(?,?,?)',(agent,kind,enrollment.now().isoformat()))
@@ -24,7 +26,25 @@ def assign(db,rid,port,user):
     agent=row['id'];eligible(db,agent)
     if active(db,agent):raise ValueError('End current support session before changing assignment')
     db.execute('INSERT INTO ssh_assignments(agent,forward_port,support_user) VALUES(?,?,?) ON CONFLICT(agent) DO UPDATE SET forward_port=excluded.forward_port,support_user=excluded.support_user',(agent,port,user))
+    db.execute('DELETE FROM ssh_provisioned WHERE agent=?',(agent,))
     event(db,agent,'assignment_saved')
+def import_assignment(db,rid,d):
+    cfg=settings()
+    required={'schema','agent','relay','relay_port','forward_port','relay_user','jump_user','support_user','relay_host_key','relay_client_key','appliance_host_key','technician_key'}
+    if not cfg or not isinstance(d,dict) or set(d)!=required or d['schema']!=1 or not enrollment.ident(d['agent']):raise ValueError('Invalid public relay assignment')
+    agent=d['agent']
+    row=eligible(db,agent)
+    if row['appliance']!=rid or d['relay']!=cfg[0] or d['relay_port']!=cfg[2] or d['relay_user']!='jbr_'+agent[:24] or d['jump_user']!='jbj_'+agent[:24] or d['support_user']!='jobbi-support':raise ValueError('Assignment scope mismatch')
+    for field in ('relay_host_key','relay_client_key','appliance_host_key','technician_key'):key(d[field])
+    assign(db,rid,d['forward_port'],d['support_user'])
+    db.execute('INSERT INTO ssh_provisioned VALUES(?,?,?,?)',(agent,d['jump_user'],key(d['relay_host_key']),key(d['appliance_host_key'])))
+    event(db,agent,'provisioned_assignment_imported')
+def known_hosts(db,agent):
+    row=db.execute('SELECT * FROM ssh_provisioned WHERE agent=?',(agent,)).fetchone()
+    cfg=settings()
+    if not row or not cfg:return None
+    relay=cfg[0] if cfg[2]==22 else '['+cfg[0]+']:'+str(cfg[2])
+    return relay+' '+row['relay_host_key']+'\njobbi-support-'+agent+' '+row['appliance_host_key']
 def accept(db,t,data):
     if not enrollment.token(t) or not isinstance(data,dict) or not enrollment.ident(data.get('id')):raise ValueError('Invalid support request')
     agent=data['id']
@@ -49,6 +69,11 @@ def command(db,agent):
     cfg=settings();r=active(db,agent)
     if not cfg or not r:return None
     host,user,port=cfg
+    assigned=db.execute('SELECT jump_user FROM ssh_provisioned WHERE agent=?',(agent,)).fetchone()
+    if assigned:user=assigned['jump_user']
+    if not user:return None
     # Strict host-key checking for both relay and appliance; verified keys are
     # installed on the technician workstation, never inside the Fleet container.
-    return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-J',f'{user}@{host}:{port}','-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])
+    if not assigned:return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-J',f'{user}@{host}:{port}','-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])
+    proxy=shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes','-W','%h:%p','-p',str(port),user+'@'+host])
+    return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-o','ProxyCommand='+proxy,'-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])

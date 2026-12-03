@@ -172,6 +172,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         maintenance_requests.queue(db,rid,f.get("operation",[""])[0],f.get("target",[""])[0])
                     else:maintenance_requests.cancel(db,rid,f.get("request",[""])[0])
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
+                elif self.path=="/ssh-import":
+                    db.execute("BEGIN IMMEDIATE")
+                    rid=int(f.get("id",[""])[0]);ssh_support.import_assignment(db,rid,json.loads(f.get("assignment",[""])[0]))
+                    db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
                 elif self.path=="/ssh-assignment":
                     rid=int(f.get("id",[""])[0]);ssh_support.assign(db,rid,int(f.get("port",[""])[0]),f.get("user",[""])[0])
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
