@@ -32,7 +32,7 @@ if(finalQuote){
   const cur=el('currency').value,fmt=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:cur,currencyDisplay:'code'}).format(n/100);
   const computer=cents('computer'),drive=cents('drive'),extra=cents('extra'),qty=el('qty').value!==''&&el('qty').checkValidity()?Number(el('qty').value):null;
   const fee=(cur==='USD'?24900:299900)+(el('support').value==='12'?(cur==='USD'?4950:59950):0);
-  el('service').textContent=fmt(fee);quoteText='';
+  el('service').textContent=fmt(fee);el('annual').textContent=fmt(cur==='USD'?9900:119900);quoteText='';
   if(computer===null||extra===null||qty===null||(qty>0&&drive===null)){for(const k of ['hardware','markup','total'])el(k).textContent='—';el('copy').disabled=true;el('output').hidden=true;return}
   const hw=computer+(drive??0)*qty+extra,markup=Math.round(hw*12/100),total=hw+markup+fee;
   for(const [k,n] of [['hardware',hw],['markup',markup],['total',total]])el(k).textContent=fmt(n);
