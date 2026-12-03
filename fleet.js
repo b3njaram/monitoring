@@ -50,3 +50,5 @@ if(finalQuote){
  el('copy').addEventListener('click',async()=>{if(!quoteText||!el('confirm').checked)return;el('output').value=quoteText;try{await navigator.clipboard.writeText(quoteText);el('status').textContent='Final quote copied.'}catch{el('output').hidden=false;el('output').focus();el('output').select();el('status').textContent='Select and copy the final quote text.'}});
  renderFinal();
 }
+
+for(const icon of document.querySelectorAll('.markup-info-icon')){icon.addEventListener('click',()=>icon.focus());icon.addEventListener('keydown',event=>{if(event.key==='Escape')icon.blur()})}
