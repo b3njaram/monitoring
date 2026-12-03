@@ -25,14 +25,15 @@ if(quoteInput&&pasteQuote)pasteQuote.addEventListener('click',async()=>{const st
 
 const finalQuote=document.getElementById('final-quote');
 if(finalQuote){
- const el=id=>document.getElementById('final-'+id),fields=['computer','drive','qty','extra','currency','support'];
+ const el=id=>document.getElementById('final-'+id),fields=['computer','drive','qty','extra','currency','support','market'];
  let quoteText='';
  function cents(id){const input=el(id);if(input.value.trim()===''||!input.checkValidity())return null;return Math.round(Number(input.value)*100)}
  function renderFinal(){
   const cur=el('currency').value,fmt=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:cur,currencyDisplay:'code'}).format(n/100);
   const computer=cents('computer'),drive=cents('drive'),extra=cents('extra'),qty=el('qty').value!==''&&el('qty').checkValidity()?Number(el('qty').value):null;
-  const fee=(cur==='USD'?24900:299900)+(el('support').value==='12'?(cur==='USD'?4950:59950):0);
-  el('service').textContent=fmt(fee);el('annual').textContent=fmt(cur==='USD'?9900:119900);quoteText='';
+  const market=el('market').value,fx=market==='MX'?(cur==='USD'?1/18:1):(cur==='MXN'?18:1),annual=market==='MX'?119900:9900;
+  const fee=Math.round(((market==='MX'?299900:24900)+(el('support').value==='12'?annual/2:0))*fx);
+  el('service').textContent=fmt(fee);el('annual').textContent=fmt(Math.round(annual*fx));quoteText='';
   if(computer===null||extra===null||qty===null||(qty>0&&drive===null)){for(const k of ['hardware','markup','total'])el(k).textContent='—';el('copy').disabled=true;el('output').hidden=true;return}
   const hw=computer+(drive??0)*qty+extra,markup=Math.round(hw*12/100),total=hw+markup+fee;
   for(const [k,n] of [['hardware',hw],['markup',markup],['total',total]])el(k).textContent=fmt(n);
@@ -42,7 +43,7 @@ if(finalQuote){
  for(const k of fields)el(k).addEventListener('input',()=>{el('confirm').checked=false;el('status').textContent='';if(k==='computer'||k==='drive')el(k+'-source').textContent='Manual cost';if(k==='currency'){for(const n of ['computer','drive','extra'])el(n).value='';for(const n of ['computer','drive'])el(n+'-source').textContent='';el('status').textContent='Currency changed; reselect listings or enter costs in the new currency.'}renderFinal()});
  el('confirm').addEventListener('change',renderFinal);
  for(const button of document.querySelectorAll('.use-listing'))button.addEventListener('click',()=>{
-  const d=button.dataset,k=d.part==='computer'?'computer':'drive',target=el('currency').value,price=Number(d.price),converted=d.currency===target?price:d.currency==='USD'?price*17.5:price/17.5;
+  const d=button.dataset,k=d.part==='computer'?'computer':'drive',target=el('currency').value,price=Number(d.price),converted=d.currency===target?price:d.currency==='USD'?price*18:price/18;
   el(k).value=converted.toFixed(2);if(k==='drive'&&Number(el('qty').value)===0)el('qty').value='1';
   el(k+'-source').textContent=d.title+' — '+d.currency+' '+d.price+'; shipping '+d.shipping+' (enter actual landed extras separately).';
   el('confirm').checked=false;el('status').textContent='Listing price added. Verify options, quantities and shipping.';renderFinal();finalQuote.scrollIntoView({block:'start'});
