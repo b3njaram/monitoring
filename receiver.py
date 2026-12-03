@@ -1,6 +1,6 @@
 """Separate write-only receiver behind private Tailscale HTTPS Serve."""
 import http.server,json,os,re,sqlite3
-import fleet,device_health,enrollment
+import fleet,device_health,enrollment,ssh_support
 MODE=os.environ.get('JOBBI_FLEET_RECEIVER_MODE','private')
 if MODE not in ('private','agent-only'):raise ValueError('Invalid receiver mode')
 
@@ -13,7 +13,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
         self.send_response(code);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
     def do_GET(self):self.reply(404)
     def do_POST(self):
-        if self.path not in (("/v1/enroll","/v1/agent/health","/v1/agent/revoke") if MODE=="agent-only" else ("/v1/health",)) or self.headers.get("Origin") or self.headers.get("Transfer-Encoding") or self.headers.get_all("Content-Type")!=["application/json"]:self.reply(403);return
+        if self.path not in (("/v1/enroll","/v1/agent/health","/v1/agent/revoke","/v1/agent/ssh-support") if MODE=="agent-only" else ("/v1/health",)) or self.headers.get("Origin") or self.headers.get("Transfer-Encoding") or self.headers.get_all("Content-Type")!=["application/json"]:self.reply(403);return
         auth=self.headers.get_all("Authorization",[]);sizes=self.headers.get_all("Content-Length",[])
         if len(auth)!=1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}",auth[0]):self.reply(401);return
         try:
@@ -24,6 +24,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
                 t=auth[0][7:]
                 if self.path=="/v1/enroll":enrollment.enroll(db,t,report,fleet.SERVICES)
                 elif self.path=="/v1/agent/health":enrollment.accept(db,t,report)
+                elif self.path=="/v1/agent/ssh-support":ssh_support.accept(db,t,report)
                 elif self.path=="/v1/agent/revoke":
                     if not isinstance(report,dict) or set(report)!={"id"}:raise ValueError("Invalid request")
                     enrollment.withdraw(db,t,report["id"])
