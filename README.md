@@ -91,3 +91,27 @@ Before publishing an agent receiver, set `FLEET_RECEIVER_MODE=agent-only` in the
 The Hardware section uses the existing AIO sourcing reports. On the host, run `bash install-hardware-worker.sh /absolute/path/to/AIO` after setting up AIO's existing DealCompare virtualenv and credentials. The timer imports saved reports and only searches when an administrator explicitly requests a search; it does not buy anything. All credentials stay on the host. Remove an appliance from its detail page by typing REMOVE; this revokes both reporting credentials, cancels pending rollouts and keeps an inactive historical record. No customer files are deleted.
 
 For a customer-specific search, export the JSON configuration from the quote calculator, then paste it into Hardware → Match a customer quote. Fleet recalculates the workload and proposes an existing sourcing profile only when storage and RAM fit. The quote is not stored or sent to suppliers. Custom requirements and customer-supplied hardware are explicitly marked for review; the final CPU, SSD, graphics and bay compatibility must be checked before purchasing.
+
+## Cross-network SSH support pilot
+
+Configure a separate internet-reachable SSH relay before enabling the feature. Set FLEET_SSH_RELAY_HOST, FLEET_SSH_RELAY_PORT and FLEET_SSH_JUMP_USER in the local Compose environment; rebuild Fleet and receiver together. In an enrolled, support-authorized appliance record, enter the manually provisioned unique loopback relay port and dedicated support username. Follow AIO docs/SSH-SUPPORT.md for per-appliance keys, restricted relay accounts, host-key verification, loopback-only support SSH, and customer approval. Fleet receives only authenticated session metadata and offers a copyable SSH command while the reported session is unexpired. It does not operate the relay, start sessions, verify live connectivity, issue shell commands, or stop an existing session remotely. Customer stop/expiry closes the local tunnel. No private key is stored in Fleet. Keep the administrator dashboard private. The existing public receiver still exposes only authenticated reporting endpoints.
+
+## Customer-approved remote maintenance
+
+The paired AIO pilot supports a fixed maintenance queue with local owner approval for diagnostics, restart, update checks, supported vendor updates, backup and host status. Requests expire after 30 minutes. Fleet cannot send commands, credentials or arbitrary URLs. The customer polls Owner Tools and approves or rejects the exact request. No automatic replay of a claimed operation is allowed. Deploy both receiver and dashboard together; extend the public receiver's POST-only allowlist to /v1/agent/ssh-support and /v1/agent/maintenance. Do not expose the admin dashboard or raw SSH ports of customers.
+
+## Dedicated VPS provisioning (Ubuntu)
+
+Use a fresh, dedicated Ubuntu VPS, not the Mac mini or an existing shared server. Install openssh-server and Python 3 using the VPS's signed OS repositories. Point a DNS-only hostname at the VPS; allow the selected relay TCP port (default 2222) in the provider firewall. The existing system SSH port is not modified. Keep the VPS patched and restrict its administration to your own keys. Do not expose ports 20000–59999; reverse listeners bind to loopback.
+
+On the VPS, from an independently verified checkout of this repository:
+
+    sudo python3 provision_relay.py init --host relay.example.com --port 2222 --confirm
+
+Verify the returned relay host public key independently. On each enrolled appliance, the owner runs the AIO prepare command described in docs/SSH-SUPPORT.md and sends the public JSON via a trusted channel. Generate an Ed25519 technician key on the technician computer for this customer (keep its private key there). Transfer only its public key and the appliance prepare JSON to the VPS administrator, then:
+
+    sudo python3 provision_relay.py assign --prepared prepared.json --technician-key technician.pub --confirm
+
+Transfer the returned public assignment to the owner and import it in the matching private Fleet device record. Set FLEET_SSH_RELAY_HOST and FLEET_SSH_RELAY_PORT in the private Compose environment; the old shared FLEET_SSH_JUMP_USER is not required for imported assignments. The owner applies the assignment using the local AIO provisioning tool. Verify both public host keys out of band and add them to the technician known_hosts file before using the generated command. Use the appropriate technician IdentityFile for both the jump and support target (for example a trusted SSH config per appliance); no private key is stored in Fleet.
+
+This provisions isolated key-only device and jump accounts with distinct loopback-only port grants, no shell, agent forwarding or PTY on the VPS. The automated appliance SSH endpoint only provides a fixed read-only diagnostic, while changes are made through the separately approved maintenance queue. No unattended support starts at boot. Revoke a VPS assignment using sudo python3 provision_relay.py revoke --agent AGENT_ID --confirm; this removes its relay keys, terminates dedicated user processes and retains the port reservation. Also revoke enrollment and stop the active session locally. Existing sessions must be verified closed; no automatic physical connectivity claim is made. An actual VPS, DNS/firewall, customer consent and cross-network tests are still required.

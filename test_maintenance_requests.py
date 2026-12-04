@@ -1,0 +1,29 @@
+import datetime as dt,os,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+import fleet,enrollment,device_health,maintenance_requests as m
+class Tests(unittest.TestCase):
+    def test_scope_expiry_and_at_most_once(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(fleet,'ROOT',Path(d)):
+            with fleet.connect() as db:
+                agent='a'*32;t='b'*43
+                report=dict(schema=1,kind='jobbi-health-share',appliance_id=agent,at=device_health.now().isoformat(),release='c'*40,free_percent=50,temperature_c=40,alerts=0,backup='verified',raid='healthy',updates='current')
+                enrollment.enroll(db,enrollment.invite(db),dict(id=agent,token=t,hostname='fixture',services=['Jobbi Music'],report=report,consent=True),fleet.SERVICES)
+                values=fleet.parse_record({k:[v] for k,v in dict(client='Fixture',location='Test',sold='2026-01-01',support='6',warranty='12',ssh_port='22',ssh_user='support',consent='yes').items()})
+                rid=db.execute('INSERT INTO appliances(client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated) VALUES('+','.join('?' for _ in values)+')',values).lastrowid
+                enrollment.attach(db,'agent-'+agent,rid)
+                with self.assertRaises(ValueError):m.queue(db,rid,'restart','backend;id')
+                ident=m.queue(db,rid,'restart','backend')
+                q={'agent':agent,'action':'claim','id':ident,'operation':'restart','target':'backend'}
+                with self.assertRaises(ValueError):m.accept(db,'z'*43,q)
+                with self.assertRaises(ValueError):m.accept(db,t,{**q,'target':'dashboard'})
+                self.assertEqual(m.accept(db,t,{'agent':agent,'action':'list'})['request']['id'],ident)
+                self.assertEqual(m.accept(db,t,q)['request']['id'],ident)
+                with self.assertRaises(ValueError):m.accept(db,t,q)
+                with self.assertRaises(ValueError):m.queue(db,rid,'backup','')
+                m.accept(db,t,{'agent':agent,'action':'finish','id':ident,'result':{'state':'succeeded','summary':'Completed'}})
+                ident=m.queue(db,rid,'backup','')
+                db.execute('UPDATE maintenance_requests SET expires=? WHERE id=?',((device_health.now()-dt.timedelta(seconds=1)).isoformat(),ident))
+                self.assertIsNone(m.accept(db,t,{'agent':agent,'action':'list'})['request'])
+                enrollment.revoke(db,agent)
+                with self.assertRaises(ValueError):m.accept(db,t,{'agent':agent,'action':'list'})

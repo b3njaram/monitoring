@@ -9,3 +9,6 @@
 !fleet.js
 !enrollment.py
 !hardware.py
+!ssh_support.py
+!maintenance_requests.py
+!provision_relay.py

@@ -4,7 +4,7 @@ import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re,
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
-import device_health, discovery, fleet_ui, enrollment, hardware
+import device_health, discovery, fleet_ui, enrollment, hardware, ssh_support, maintenance_requests
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -35,6 +35,8 @@ def connect():
     device_health.schema(db)
     discovery.schema(db)
     enrollment.schema(db)
+    ssh_support.schema(db)
+    maintenance_requests.schema(db)
     hardware.schema(db)
     if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
         db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
@@ -163,6 +165,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             enrollment.attach(db,alias,cur.lastrowid)
                             db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
+                elif self.path in ("/maintenance-request","/maintenance-cancel"):
+                    db.execute("BEGIN IMMEDIATE")
+                    rid=int(f.get("id",[""])[0])
+                    if self.path=="/maintenance-request":
+                        maintenance_requests.queue(db,rid,f.get("operation",[""])[0],f.get("target",[""])[0])
+                    else:maintenance_requests.cancel(db,rid,f.get("request",[""])[0])
+                    db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
+                elif self.path=="/ssh-import":
+                    db.execute("BEGIN IMMEDIATE")
+                    rid=int(f.get("id",[""])[0]);ssh_support.import_assignment(db,rid,json.loads(f.get("assignment",[""])[0]))
+                    db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
+                elif self.path=="/ssh-assignment":
+                    rid=int(f.get("id",[""])[0]);ssh_support.assign(db,rid,int(f.get("port",[""])[0]),f.get("user",[""])[0])
+                    db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
                 elif self.path=="/remove-appliance":
                     remove_appliance(db,int(f.get("id",[""])[0]),f.get("confirm",[""])[0])
                 elif self.path=="/hardware-match":

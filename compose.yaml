@@ -3,6 +3,9 @@ services:
     build: .
     environment:
       JOBBI_FLEET_HTTPS_ORIGIN: "${FLEET_HTTPS_ORIGIN:-}"
+      JOBBI_SSH_RELAY_HOST: "${FLEET_SSH_RELAY_HOST:-}"
+      JOBBI_SSH_RELAY_PORT: "${FLEET_SSH_RELAY_PORT:-22}"
+      JOBBI_SSH_JUMP_USER: "${FLEET_SSH_JUMP_USER:-}"
     user: "${FLEET_UID:-1000}:${FLEET_GID:-1000}"
     ports:
       - "127.0.0.1:8795:8795"
@@ -31,6 +34,9 @@ services:
     command: ["python","/app/receiver.py"]
     environment:
       JOBBI_FLEET_RECEIVER_MODE: "${FLEET_RECEIVER_MODE:-private}"
+      JOBBI_SSH_RELAY_HOST: "${FLEET_SSH_RELAY_HOST:-}"
+      JOBBI_SSH_RELAY_PORT: "${FLEET_SSH_RELAY_PORT:-22}"
+      JOBBI_SSH_JUMP_USER: "${FLEET_SSH_JUMP_USER:-}"
     user: "${FLEET_UID:-1000}:${FLEET_GID:-1000}"
     ports:
       - "127.0.0.1:8796:8796"
