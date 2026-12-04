@@ -20,12 +20,15 @@ def main():
         d1,p1=pair('device1');d2,p2=pair('device2');t1,k1=pair('tech1');t2,k2=pair('tech2');_,a1=pair('appliance1');_,a2=pair('appliance2')
         tunnels=[]
         try:
-            cfg=relay.init('127.0.0.1',2222)
+            cfg=relay.init('127.0.0.1',2222,'cloudflare')
+            assert cfg['transport']=='cloudflare'
+            listeners=run('/usr/bin/ss','-ltn').stdout.decode()
+            assert '127.0.0.1:2222' in listeners and '0.0.0.0:2222' not in listeners
             known=root/'known_hosts';known.write_text('[127.0.0.1]:2222 '+cfg['relay_host_key']+'\n')
             def assign(agent,client,appliance,tech):
                 return relay.assign({'schema':1,'agent':agent,'relay_client_key':client,'appliance_host_key':appliance},tech)
             x=assign('a'*32,p1,a1,k1);y=assign('b'*32,p2,a2,k2)
-            assert x['forward_port']!=y['forward_port']
+            assert x['forward_port']!=y['forward_port'] and x['transport']==y['transport']=='cloudflare'
             def ssh(identity,user,*options):
                 return ['/usr/bin/ssh','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','ConnectTimeout=5','-o','ExitOnForwardFailure=yes','-i',str(identity),'-p','2222',*options,user+'@127.0.0.1']
             def reject(args):

@@ -48,9 +48,11 @@ def user(name,g):
         run('/usr/sbin/useradd','--system','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin','--gid',g,name)
         u=pwd.getpwnam(name)
     if u.pw_uid==0 or u.pw_shell!='/usr/sbin/nologin' or u.pw_dir!='/nonexistent' or u.pw_gid!=grp.getgrnam(g).gr_gid or set(os.getgrouplist(name,u.pw_gid))!={u.pw_gid}:raise ValueError('Existing relay account differs')
-def config(port):
+def config(port,transport='direct'):
+    if transport not in ('direct','cloudflare'):raise ValueError('Invalid relay transport')
+    address='127.0.0.1' if transport=='cloudflare' else '0.0.0.0'
     return f"""Port {port}
-ListenAddress 0.0.0.0
+ListenAddress {address}
 HostKey {ROOT}/host_ed25519
 PidFile /run/jobbi-relay.pid
 AuthorizedKeysFile {ROOT}/keys/%u
@@ -71,6 +73,7 @@ PermitUserRC no
 PermitUserEnvironment no
 StrictModes yes
 MaxAuthTries 3
+MaxStartups 10:30:60
 MaxSessions 0
 LoginGraceTime 20
 ClientAliveInterval 30
@@ -83,15 +86,16 @@ Match Group {TECH_GROUP}
     AllowTcpForwarding local
     PermitListen none
 """
-def init(host,port):
+def init(host,port,transport='direct'):
     host_port(host,port)
+    if transport not in ('direct','cloudflare'):raise ValueError('Invalid relay transport')
     if ROOT.exists() or ROOT.is_symlink() or UNIT.exists() or UNIT.is_symlink():raise ValueError('Existing relay setup: review rather than overwrite')
     if not Path('/usr/sbin/sshd').is_file():raise ValueError('Install Ubuntu openssh-server first')
     directory(ROOT,0o755);directory(ROOT/'keys',0o755);directory(ROOT/'assignments',0o700)
     group(DEVICE_GROUP);group(TECH_GROUP)
     run('/usr/bin/ssh-keygen','-q','-t','ed25519','-N','','-f',str(ROOT/'host_ed25519'))
-    write(ROOT/'settings.json',json.dumps({'relay':host,'relay_port':port})+'\n')
-    write(ROOT/'sshd_config',config(port),0o644)
+    write(ROOT/'settings.json',json.dumps({'relay':host,'relay_port':port,**({'transport':transport} if transport=='cloudflare' else {})})+'\n')
+    write(ROOT/'sshd_config',config(port,transport),0o644)
     directory(Path('/run/sshd'),0o755)
     run('/usr/sbin/sshd','-t','-f',str(ROOT/'sshd_config'))
     write(UNIT,f"""[Unit]
@@ -107,7 +111,7 @@ WantedBy=multi-user.target
 """,0o644)
     run('/usr/bin/systemctl','daemon-reload');run('/usr/bin/systemctl','enable','--now',UNIT.name)
     run('/usr/bin/systemctl','is-active','--quiet',UNIT.name)
-    return {'relay':host,'relay_port':port,'relay_host_key':key((ROOT/'host_ed25519.pub').read_text())}
+    return {'relay':host,'relay_port':port,'transport':transport,'relay_host_key':key((ROOT/'host_ed25519.pub').read_text())}
 def validate_prepare(d):
     if not isinstance(d,dict) or set(d)!={'schema','agent','relay_client_key','appliance_host_key'} or d['schema']!=1 or not isinstance(d['agent'],str) or not ID.fullmatch(d['agent']):raise ValueError('Invalid appliance request')
     return {**d,'relay_client_key':key(d['relay_client_key']),'appliance_host_key':key(d['appliance_host_key'])}
@@ -126,6 +130,7 @@ def allocate(used):
 def assign(prepared,technician):
     d=validate_prepare(prepared);technician=key(technician)
     cfg=read_json(ROOT/'settings.json',True);host_port(cfg['relay'],cfg['relay_port'])
+    if cfg.get('transport','direct') not in ('direct','cloudflare'):raise ValueError('Invalid relay transport')
     ident=d['agent'];path=ROOT/'assignments'/ident
     with (ROOT/'assign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
@@ -157,10 +162,10 @@ def revoke(agent):
         subprocess.run(['/usr/bin/pkill','-TERM','-u',str(u.pw_uid)],check=False,timeout=10,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     return {'revoked':True,'agent':agent}
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['init','assign','revoke']);p.add_argument('--host');p.add_argument('--port',type=int,default=2222);p.add_argument('--prepared',type=Path);p.add_argument('--technician-key',type=Path);p.add_argument('--agent');p.add_argument('--confirm',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['init','assign','revoke']);p.add_argument('--host');p.add_argument('--port',type=int,default=2222);p.add_argument('--transport',choices=['direct','cloudflare'],default='direct');p.add_argument('--prepared',type=Path);p.add_argument('--technician-key',type=Path);p.add_argument('--agent');p.add_argument('--confirm',action='store_true');a=p.parse_args()
     if os.geteuid()!=0 or not a.confirm:p.error('Dedicated relay administrator and explicit --confirm required')
     os.umask(0o077)
-    if a.action=='init' and a.host:result=init(a.host,a.port)
+    if a.action=='init' and a.host:result=init(a.host,a.port,a.transport)
     elif a.action=='assign' and a.prepared and a.technician_key:result=assign(read_json(a.prepared),a.technician_key.read_text())
     elif a.action=='revoke' and a.agent:result=revoke(a.agent)
     else:p.error('Missing action arguments')

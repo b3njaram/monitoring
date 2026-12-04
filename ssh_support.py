@@ -2,11 +2,16 @@
 import datetime as dt, hmac, os, re, shlex
 import enrollment
 from provision_relay import key
+def transport():
+    value=os.environ.get('JOBBI_SSH_RELAY_TRANSPORT','direct')
+    if value not in ('direct','cloudflare'):raise ValueError('Invalid relay transport')
+    return value
 def settings():
     host=os.environ.get('JOBBI_SSH_RELAY_HOST','')
     user=os.environ.get('JOBBI_SSH_JUMP_USER','')
     port=os.environ.get('JOBBI_SSH_RELAY_PORT','22')
     if not re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,250}',host) or '..' in host or (user and (not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}',user) or user=='root')) or not port.isdigit() or not 1<=int(port)<=65535:return None
+    transport()
     return host,user,int(port)
 def schema(db):
     db.execute('CREATE TABLE IF NOT EXISTS ssh_assignments (agent TEXT PRIMARY KEY, forward_port INTEGER UNIQUE NOT NULL, support_user TEXT NOT NULL)')
@@ -31,7 +36,7 @@ def assign(db,rid,port,user):
 def import_assignment(db,rid,d):
     cfg=settings()
     required={'schema','agent','relay','relay_port','forward_port','relay_user','jump_user','support_user','relay_host_key','relay_client_key','appliance_host_key','technician_key'}
-    if not cfg or not isinstance(d,dict) or set(d)!=required or d['schema']!=1 or not enrollment.ident(d['agent']):raise ValueError('Invalid public relay assignment')
+    if not cfg or not isinstance(d,dict) or set(d) not in (required,required|{'transport'}) or d.get('transport','direct')!=transport() or d['schema']!=1 or not enrollment.ident(d['agent']):raise ValueError('Invalid public relay assignment')
     agent=d['agent']
     row=eligible(db,agent)
     if row['appliance']!=rid or d['relay']!=cfg[0] or d['relay_port']!=cfg[2] or d['relay_user']!='jbr_'+agent[:24] or d['jump_user']!='jbj_'+agent[:24] or d['support_user']!='jobbi-support':raise ValueError('Assignment scope mismatch')
@@ -74,6 +79,10 @@ def command(db,agent):
     if not user:return None
     # Strict host-key checking for both relay and appliance; verified keys are
     # installed on the technician workstation, never inside the Fleet container.
+    if not assigned and transport()=='cloudflare':return None
     if not assigned:return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-J',f'{user}@{host}:{port}','-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])
-    proxy=shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes','-W','%h:%p','-p',str(port),user+'@'+host])
+    # The outer SSH expands %h/%p for the appliance. Use the validated literal relay hostname in the inner Cloudflare command.
+    inner=['ssh','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes']
+    if transport()=='cloudflare':inner+=['-o','ProxyCommand=cloudflared access ssh --hostname '+host]
+    proxy=shlex.join([*inner,'-W','%h:%p','-p',str(port),user+'@'+host])
     return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-o','ProxyCommand='+proxy,'-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])
