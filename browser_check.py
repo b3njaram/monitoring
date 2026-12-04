@@ -1,5 +1,5 @@
 """Exercise actual responsive UI through the running container."""
-import os
+import os,json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 out=Path("browser-results");out.mkdir(exist_ok=True)
@@ -34,6 +34,53 @@ with sync_playwright() as p:
         assert page.get_by_role("heading",name=f"Fixture {width}").count()==0
         page.get_by_role("link",name="Hardware",exact=True).click()
         page.get_by_role("heading",name="Hardware sourcing").wait_for()
+        q=dict(schema=1,region="US",apps=["music","movies","photos","files","passwords","tasks","dns","remote","monitor"],requestedTB=4,mirror=False,ramGB=16,ssdGB=256,customerHardware=False,supportMonths=6)
+        raw=json.dumps(q,indent=2)
+        field=page.locator("#quote-input");field.fill(raw)
+        assert field.input_value()==raw
+        context.grant_permissions(["clipboard-read","clipboard-write"])
+        page.evaluate("(value)=>navigator.clipboard.writeText(value)",raw)
+        field.fill("");page.locator("#paste-quote").click()
+        from playwright.sync_api import expect
+        expect(field).to_have_value(raw)
+        page.get_by_role("button",name="Match hardware",exact=True).click()
+        expect(page.get_by_role("heading",name="Selected hardware")).to_be_visible()
+        assert "6 physical CPU cores · 16 GB RAM · 256 GB system SSD · 4 TB usable data" in page.locator("main").inner_text()
+        assert page.get_by_role("button",name="Search matching profile").is_visible()
+        page.locator(".use-listing").first.click()
+        expect(page.locator("#final-computer")).to_have_value("124.99")
+        page.locator("#final-drive").fill("120")
+        page.locator("#final-extra").fill("0")
+        expect(page.locator("#final-total")).to_have_text("USD\u00a0523.39")
+        icon=page.get_by_role("button",name="About the hardware markup")
+        expect(page.locator("#markup-help")).to_be_hidden()
+        icon.focus();expect(page.locator("#markup-help")).to_be_visible()
+        expect(page.locator("#markup-help")).to_contain_text("covered warranty replacements")
+        icon.press("Escape");expect(page.locator("#markup-help")).to_be_hidden()
+        for tip_id, phrase in [("support-help","tutorials"),("annual-help","backup status review")]:
+            tip=page.locator("#"+tip_id)
+            expect(tip).to_be_hidden()
+            control=page.locator('button[aria-describedby="'+tip_id+'"]')
+            control.focus()
+            expect(tip).to_be_visible()
+            expect(tip).to_contain_text(phrase)
+            control.press("Escape")
+        expect(page.locator("#final-annual")).to_have_text("USD\u00a099.00")
+        assert page.locator("#final-copy").is_disabled()
+        page.locator("#final-confirm").check()
+        page.locator("#final-copy").click()
+        expect(page.locator("#final-status")).to_have_text("Final quote copied.")
+        assert "523.39" in page.evaluate("navigator.clipboard.readText()")
+        page.locator("#final-currency").select_option("MXN")
+        expect(page.locator("#final-service")).to_have_text("MXN\u00a04,482.00")
+        expect(page.locator("#final-annual")).to_have_text("MXN\u00a01,782.00")
+        expect(page.locator("#final-market")).to_have_value("US")
+        expect(page.locator("#final-computer")).to_have_value("")
+        assert page.locator("#final-copy").is_disabled()
+        field=page.locator("#quote-input");field.fill("{invalid")
+        page.get_by_role("button",name="Match hardware",exact=True).click()
+        expect(page.locator(".quote-error")).to_be_visible()
+        expect(page.locator("#quote-input")).to_have_value("{invalid")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Hardware overflow at {width}"
         page.get_by_role("link",name="Discovery",exact=True).click()
         page.get_by_role("heading",name="Discover appliances").wait_for()

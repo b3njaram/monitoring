@@ -18,6 +18,8 @@ jobs:
           FLEET_DATA: /tmp/jobbi-fleet-ci
       - run: |
           install -d -m 700 /tmp/jobbi-fleet-ci
+          install -d -m 700 /tmp/jobbi-fleet-ci/sourcing/core-20261203T123456000000Z
+          printf '%s\n' '{"offers":[{"part":"computer","title":"CI fixture complete computer","market":"US","supplier":"eBay","condition":"used","currency":"USD","price":"124.99","decision":"candidate","url":"https://www.ebay.com/itm/12345678"}],"coverage":[]}' > /tmp/jobbi-fleet-ci/sourcing/core-20261203T123456000000Z/offers.json
           export FLEET_UID=$(id -u) FLEET_GID=$(id -g) FLEET_DATA=/tmp/jobbi-fleet-ci
           docker compose up -d --build --wait
           password=$(cat /tmp/jobbi-fleet-ci/admin-password)

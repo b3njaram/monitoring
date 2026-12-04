@@ -19,3 +19,37 @@ for(const form of document.querySelectorAll('.editor')){
   show(0);
 }
 for(const button of document.querySelectorAll('[data-copy]'))button.addEventListener('click',async()=>{const text=document.getElementById(button.dataset.copy)?.textContent;if(!text)return;try{await navigator.clipboard.writeText(text);button.textContent='Copied';}catch{button.textContent='Select the command above';}});
+
+const quoteInput=document.getElementById('quote-input'),pasteQuote=document.getElementById('paste-quote');
+if(quoteInput&&pasteQuote)pasteQuote.addEventListener('click',async()=>{const status=document.getElementById('paste-status');quoteInput.focus();try{const value=await navigator.clipboard.readText();if(!value){status.textContent='Clipboard is empty. Copy the JSON first.';return}if(value.length>quoteInput.maxLength){status.textContent='Configuration is too long. Copy only the JSON.';return}quoteInput.value=value;status.textContent='JSON pasted. Click Match hardware.'}catch{status.textContent='Use Ctrl+V, Cmd+V or your device’s Paste action in the field above.';quoteInput.focus()}});
+
+const finalQuote=document.getElementById('final-quote');
+if(finalQuote){
+ const el=id=>document.getElementById('final-'+id),fields=['computer','drive','qty','extra','currency','support','market'];
+ let quoteText='';
+ function cents(id){const input=el(id);if(input.value.trim()===''||!input.checkValidity())return null;return Math.round(Number(input.value)*100)}
+ function renderFinal(){
+  const cur=el('currency').value,fmt=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:cur,currencyDisplay:'code'}).format(n/100);
+  const computer=cents('computer'),drive=cents('drive'),extra=cents('extra'),qty=el('qty').value!==''&&el('qty').checkValidity()?Number(el('qty').value):null;
+  const market=el('market').value,fx=market==='MX'?(cur==='USD'?1/18:1):(cur==='MXN'?18:1),annual=market==='MX'?119900:9900;
+  const fee=Math.round(((market==='MX'?299900:24900)+(el('support').value==='12'?annual/2:0))*fx);
+  el('service').textContent=fmt(fee);el('annual').textContent=fmt(Math.round(annual*fx));quoteText='';
+  if(computer===null||extra===null||qty===null||(qty>0&&drive===null)){for(const k of ['hardware','markup','total'])el(k).textContent='—';el('copy').disabled=true;el('output').hidden=true;return}
+  const hw=computer+(drive??0)*qty+extra,markup=Math.round(hw*12/100),total=hw+markup+fee;
+  for(const [k,n] of [['hardware',hw],['markup',markup],['total',total]])el(k).textContent=fmt(n);
+  quoteText=['JobbiSoft Home — final quote (subject to stock and written terms)',el('spec').textContent,'Complete computer: '+fmt(computer),'Data drives: '+qty+' × '+fmt(drive??0),'Acquisition shipping, taxes and other costs: '+fmt(extra),'Hardware subtotal: '+fmt(hw),'Hardware markup: '+fmt(markup),'Installation + '+el('support').value+' months limited support: '+fmt(fee),'Total: '+fmt(total),'Applicable customer sales tax or delivery is separate. Warranty and coverage confirmed in writing.'].join('\n');
+  el('copy').disabled=!el('confirm').checked;el('output').hidden=true;
+ }
+ for(const k of fields)el(k).addEventListener('input',()=>{el('confirm').checked=false;el('status').textContent='';if(k==='computer'||k==='drive')el(k+'-source').textContent='Manual cost';if(k==='currency'){for(const n of ['computer','drive','extra'])el(n).value='';for(const n of ['computer','drive'])el(n+'-source').textContent='';el('status').textContent='Currency changed; reselect listings or enter costs in the new currency.'}renderFinal()});
+ el('confirm').addEventListener('change',renderFinal);
+ for(const button of document.querySelectorAll('.use-listing'))button.addEventListener('click',()=>{
+  const d=button.dataset,k=d.part==='computer'?'computer':'drive',target=el('currency').value,price=Number(d.price),converted=d.currency===target?price:d.currency==='USD'?price*18:price/18;
+  el(k).value=converted.toFixed(2);if(k==='drive'&&Number(el('qty').value)===0)el('qty').value='1';
+  el(k+'-source').textContent=d.title+' — '+d.currency+' '+d.price+'; shipping '+d.shipping+' (enter actual landed extras separately).';
+  el('confirm').checked=false;el('status').textContent='Listing price added. Verify options, quantities and shipping.';renderFinal();finalQuote.scrollIntoView({block:'start'});
+ });
+ el('copy').addEventListener('click',async()=>{if(!quoteText||!el('confirm').checked)return;el('output').value=quoteText;try{await navigator.clipboard.writeText(quoteText);el('status').textContent='Final quote copied.'}catch{el('output').hidden=false;el('output').focus();el('output').select();el('status').textContent='Select and copy the final quote text.'}});
+ renderFinal();
+}
+
+for(const icon of document.querySelectorAll('.markup-info-icon')){icon.addEventListener('click',()=>icon.focus());icon.addEventListener('keydown',event=>{if(event.key==='Escape')icon.blur()})}
