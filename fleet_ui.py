@@ -178,6 +178,12 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                                  LEFT JOIN maintenance_requests ON maintenance_requests.id=rollout.verification
                                  WHERE appliances.removed IS NULL ORDER BY rollout.id DESC""",(dt.datetime.now(dt.timezone.utc).isoformat(),)))
         if not plans:empty("No rollout plans","Choose an approved release to create a plan.")
+        if any(r['status']=='planned' and re.fullmatch('[0-9a-f]{40}',r['release']) and
+               r['verification_state'] not in ('pending','claimed','succeeded') for r in plans):
+            body.append('<form id="verify-selected" method="post" action="/verify-rollout" class="filters">'+form_token(csrf)+
+                        '<label class="field"><span>Verify after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
+                        '<button class="primary">Request verification for selected plans</button></form>')
+
         for r in plans:
             body.append(f'<div class="history"><div><strong>{e(r["client"])}</strong><p>{e(r["release"])} · {e(r["created"])}</p></div>{chip(r["status"])}</div>')
             state=r['verification_state']
@@ -187,10 +193,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                             ((' · '+e(result)) if result else '')+'</p>')
             if r['status']=='planned' and state not in ('claimed','succeeded'):
                 if re.fullmatch('[0-9a-f]{40}',r['release']) and state!='pending':
-                    body.append('<form method="post" action="/verify-rollout" class="filters">'+form_token(csrf)+
-                                f'<input type="hidden" name="id" value="{r["id"]}">'+
-                                '<label class="field"><span>Verify after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
-                                '<button class="secondary">Request post-update verification</button></form>')
+                    body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="verify-selected"> Select verification for {e(r["client"])}</label>')
                 body.append(post(csrf,"/cancel-rollout","Cancel",{"id":r["id"]}))
         body.append('</section>')
     elif view=="settings":

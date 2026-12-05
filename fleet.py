@@ -75,6 +75,33 @@ def queue(db,release,target=None):
     for r in db.execute("SELECT * FROM appliances WHERE consent=1 AND removed IS NULL"):
         if (target is None or r["id"]==target) and remaining(r["sold"],r["support"])[1]>=0 and r["host"] and r["release"]!=release:
             db.execute("INSERT OR IGNORE INTO rollout(appliance,release,status,created) VALUES(?,?,?,?)",(r["id"],release,"planned",dt.datetime.now(dt.timezone.utc).isoformat()))
+def verify_rollouts(db, plan_ids, scheduled):
+    if not 1 <= len(plan_ids) <= 25 or len(set(plan_ids)) != len(plan_ids):
+        raise ValueError("Choose one to 25 distinct rollout plans")
+    db.execute("SAVEPOINT verify_rollouts")
+    try:
+        for plan_id in plan_ids:
+            plan = db.execute("""SELECT r.*, a.sold, a.support, f.id AS agent
+                                 FROM rollout AS r JOIN appliances AS a ON r.appliance=a.id
+                                 JOIN fleet_agents AS f ON a.id=f.appliance
+                                 WHERE r.id=? AND r.status='planned' AND a.removed IS NULL AND a.consent=1""",
+                              (plan_id,)).fetchone()
+            if not plan or not re.fullmatch('[0-9a-f]{40}', plan['release']) or remaining(plan['sold'],plan['support'])[1]<0:
+                raise ValueError("Choose an enrolled rollout with active support and an exact revision")
+            maintenance_requests.expire(db,plan['agent'])
+            previous = db.execute("SELECT state FROM maintenance_requests WHERE id=?",
+                                  (plan['verification'],)).fetchone()
+            if previous and previous['state'] in ('pending','claimed','succeeded'):
+                raise ValueError("Verification already requested or completed")
+            ident = maintenance_requests.queue(db,plan['appliance'],'host-verify',plan['release'],scheduled)
+            db.execute("UPDATE rollout SET verification=? WHERE id=?",(ident,plan_id))
+    except Exception:
+        db.execute("ROLLBACK TO verify_rollouts")
+        raise
+    finally:
+        db.execute("RELEASE verify_rollouts")
+
+
 def remove_appliance(db,rid,confirmed):
     if confirmed!='REMOVE':raise ValueError("Explicit removal confirmation required")
     db.execute("BEGIN IMMEDIATE")
@@ -223,18 +250,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     db.execute("UPDATE discovered SET state='dismissed' WHERE alias=? AND state='draft'",(alias,))
                 elif self.path=="/verify-rollout":
                     db.execute("BEGIN IMMEDIATE")
-                    plan=db.execute("SELECT * FROM rollout WHERE id=? AND status='planned'",
-                                    (int(f.get("id",[""])[0]),)).fetchone()
-                    if not plan or not re.fullmatch('[0-9a-f]{40}',plan['release']):
-                        raise ValueError("Select a rollout with an exact revision")
-                    if plan['verification']:
-                        previous=db.execute("SELECT state FROM maintenance_requests WHERE id=?",
-                                            (plan['verification'],)).fetchone()
-                        if previous and previous['state'] in ('pending','claimed','succeeded'):
-                            raise ValueError("Verification already requested or completed")
-                    ident=maintenance_requests.queue(db,plan['appliance'],'host-verify',plan['release'],
-                                                     f.get("scheduled",[""])[0])
-                    db.execute("UPDATE rollout SET verification=? WHERE id=?",(ident,plan['id']))
+                    selected=f.get("id",[])
+                    if not all(re.fullmatch('[0-9]{1,12}',value) for value in selected):
+                        raise ValueError("Invalid rollout identifiers")
+                    verify_rollouts(db,[int(value) for value in selected],f.get("scheduled",[""])[0])
                 elif self.path=="/cancel-rollout":
                     db.execute("BEGIN IMMEDIATE")
                     ident=int(f.get("id",[""])[0])

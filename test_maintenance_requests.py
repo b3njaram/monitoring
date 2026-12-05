@@ -34,5 +34,14 @@ class Tests(unittest.TestCase):
                 with patch.object(enrollment,'now',return_value=now+dt.timedelta(hours=1,minutes=1)):
                     self.assertEqual(m.accept(db,t,{'agent':agent,'action':'list'})['request']['id'],ident)
                     self.assertEqual(m.accept(db,t,claim)['request']['target'],'c'*40)
+                m.accept(db,t,{'agent':agent,'action':'finish','id':ident,'result':{'state':'succeeded','summary':'Verified prior request'}})
+                db.execute("UPDATE appliances SET sold=?,support=12 WHERE id=?",(device_health.now().date().isoformat(),rid))
+                plan=db.execute("INSERT INTO rollout(appliance,release,status,created) VALUES(?,?,'planned',?)",
+                                (rid,'e'*40,device_health.now().isoformat())).lastrowid
+                with self.assertRaises(ValueError):
+                    fleet.verify_rollouts(db,[plan,plan+1],None)
+                self.assertIsNone(db.execute("SELECT verification FROM rollout WHERE id=?",(plan,)).fetchone()[0])
+                fleet.verify_rollouts(db,[plan],None)
+                self.assertEqual(m.accept(db,t,{'agent':agent,'action':'list'})['request']['target'],'e'*40)
                 enrollment.revoke(db,agent)
                 with self.assertRaises(ValueError):m.accept(db,t,{'agent':agent,'action':'list'})
