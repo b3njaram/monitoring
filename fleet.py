@@ -172,7 +172,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     rid=int(f.get("id",[""])[0])
                     if self.path=="/maintenance-request":
                         operation=f.get("operation",[""])[0]
-                        target=f.get("revision" if operation=="host-verify" else "target",[""])[0].strip()
+                        target=f.get("revision" if operation in ("host-verify","host-prepare-rollback") else "target",[""])[0].strip()
                         maintenance_requests.queue(db,rid,operation,target,f.get("scheduled",[""])[0])
                     else:maintenance_requests.cancel(db,rid,f.get("request",[""])[0])
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
