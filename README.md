@@ -141,3 +141,5 @@ Fleet maintenance requests can be scheduled for a UTC window up to 30 days ahead
 Use Prepare Host Rollback to request a rollback for an exact currently installed host commit. The customer approves preparation in Owner Tools. Activation requires a separate restart on the appliance.
 
 Create rollout plans using an exact published tag such as `jobbi-home-v1.0.0` and select up to 25 plans to request package installation. Fleet schedules an individual request per enrolled appliance and records outcomes independently. Appliances use the existing compatible-release, immutable-image, backup and cutover checks. A request can run under a customer grant for that exact tag or receive individual approval. Unknown or unpublished packages fail closed.
+
+Use Host Activate after staging to request a restart into the exact signed target. For a prepared rollback, specify the retained revision. The customer approves the restart in Owner Tools. The Fleet request records restart acceptance when reachable. Request Host Verify after reboot to confirm the observed revision and application health.

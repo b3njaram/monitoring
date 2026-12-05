@@ -4,7 +4,7 @@ import enrollment,ssh_support
 SERVICES={'dashboard','frontend','backend','prowlarr','torrserver','navidrome','jobbi-music','immich-server','immich-machine-learning','nextcloud','vaultwarden','vikunja','uptime-kuma','slskd','invidious','invidious-companion','pihole'}
 PACKAGE_TAG=re.compile(r'jobbi-home-v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
 GROUPS={'all','music','movies','photos','files','passwords','tasks','dns','monitor'}
-OPERATIONS={'diagnostics','restart','check-updates','vendor-update','package-update','backup','host-status','host-verify','host-prepare-rollback','service-events'}
+OPERATIONS={'diagnostics','restart','check-updates','vendor-update','package-update','backup','host-status','host-verify','host-activate','host-prepare-rollback','service-events'}
 def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS maintenance_requests(
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, operation TEXT NOT NULL,
@@ -16,10 +16,10 @@ def schema(db):
 def validate(op,target):
     if not isinstance(op,str) or not isinstance(target,str) or op not in OPERATIONS:raise ValueError('Unsupported maintenance request')
     if op in ('restart','service-events') and target in SERVICES:return
-    if op in ('host-verify','host-prepare-rollback') and re.fullmatch('[0-9a-f]{40}',target):return
+    if op in ('host-verify','host-activate','host-prepare-rollback') and re.fullmatch('[0-9a-f]{40}',target):return
     if op=='package-update' and PACKAGE_TAG.fullmatch(target):return
     if op=='vendor-update' and target in GROUPS:return
-    if op not in ('restart','vendor-update','package-update','service-events','host-verify','host-prepare-rollback') and target=='':return
+    if op not in ('restart','vendor-update','package-update','service-events','host-verify','host-activate','host-prepare-rollback') and target=='':return
     raise ValueError('Unsupported maintenance target')
 def expire(db,agent):
     now=enrollment.now().isoformat()
