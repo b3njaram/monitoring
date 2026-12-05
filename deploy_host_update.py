@@ -88,12 +88,13 @@ Host appliance
     conf.chmod(0o600)
     return conf
 
-def deliver(d,identity,public,package,activate=False,*,expected=None):
+def deliver(d,identity,public,package,activate=False,*,expected=None,progress=print):
     with tempfile.TemporaryDirectory(prefix='jobbi-update-',dir='/tmp') as tmp:
         work=Path(tmp)
         m=copy_package(package,work,public.resolve(strict=True))
         if expected is not None and m != expected:
             raise ValueError('Package changed after review')
+        progress('Signature verified. Checking relay and appliance identity.')
         conf=config_file(d,identity,work)
         ssh=['ssh','-F',str(conf),'appliance']
         # Verify that standing admin access is real, rather than a diagnostic response.
@@ -104,10 +105,12 @@ def deliver(d,identity,public,package,activate=False,*,expected=None):
         if (current.get('installed') != m['base'] or current.get('phase') not in ('idle','installed','rolled_back')
                 or type(current.get('sequence')) is not int or current['sequence'] >= m['sequence']):
             raise ValueError('Current appliance revision or update sequence differs')
+        progress('Installed revision verified. Uploading signed package.')
         remote=run(*ssh,'umask 077; /usr/bin/mktemp -d /tmp/jobbi-host-update.XXXXXXXXXX',stdout=subprocess.PIPE,text=True).stdout.strip()
         if not TEMP.fullmatch(remote):raise ValueError('Unexpected remote staging path')
         try:
             run('scp','-F',str(conf),*[str(work/name) for name in FILES],'appliance:'+remote+'/')
+            progress('Upload complete. Appliance is verifying and staging the update.')
             run(*ssh,'sudo -n /usr/bin/python3 /usr/local/lib/jobbi/host_update.py stage '+remote+' --confirm')
             status=json.loads(run(*ssh,'sudo -n /usr/bin/python3 /usr/local/lib/jobbi/host_update.py status',
                                   stdout=subprocess.PIPE,text=True).stdout)
@@ -115,11 +118,11 @@ def deliver(d,identity,public,package,activate=False,*,expected=None):
                 raise ValueError('Could not confirm the exact staged revision')
         finally:
             run(*ssh,'/usr/bin/rm -f '+ ' '.join(remote+'/'+name for name in FILES)+'; /usr/bin/rmdir '+remote)
-        print('Signed target staged:',m['target'],flush=True)
+        progress('Signed target staged: '+m['target'])
         if activate:
             run(*ssh,'sudo -n /usr/bin/systemctl --no-block reboot')
-            print('Reboot requested; reconnect and verify the installed revision and health.')
-        else:print('No reboot requested. Activate during an approved maintenance window.')
+            progress('Reboot requested. Reconnect to verify installed revision and health.')
+        else:progress('Staged. Activate during the approved maintenance window.')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

@@ -62,6 +62,10 @@ def main():
             except queue.Empty:
                 root.after(120, poll)
                 return
+            if success == 'progress':
+                message.set(result)
+                root.after(120, poll)
+                return
             review.state(['!disabled'])
             if success:
                 on_result(result)
@@ -87,7 +91,7 @@ def main():
                 return
             message.set('Connecting and staging the signed package…')
             work(lambda: deliver(device, paths['identity'], paths['public'], paths['package'],
-                                 expected=manifest),
+                                 expected=manifest, progress=lambda line: results.put(('progress',line))),
                  lambda _: message.set('Signed package staged. Restart and verify from Owner Tools.'),
                  'Delivery could not be confirmed. Check the appliance update status before retrying.')
         work(lambda: inspect(paths), confirm, 'Package verification failed. Check the assignment, package and trusted public key.')
