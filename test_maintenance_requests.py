@@ -53,3 +53,16 @@ class Tests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT installation FROM rollout WHERE id=?',(install,)).fetchone()[0],req['id'])
                 enrollment.revoke(db,agent)
                 with self.assertRaises(ValueError):m.accept(db,t,{'agent':agent,'action':'list'})
+
+    def test_signed_host_followup_only_offers_the_reported_revision(self):
+        from fleet_ui import host_followup
+        import json
+        rev='b'*40
+        row={'operation':'host-status','state':'succeeded','target':'','result':json.dumps({'summary':'Standing approval: Host update state: rolling_back '+rev})}
+        form=host_followup(row,7,'token')
+        self.assertIn('host-activate',form)
+        self.assertIn(rev,form)
+        self.assertIn('csrf',form)
+        self.assertEqual(host_followup({**row,'state':'failed'},7,'token'),'')
+        self.assertEqual(host_followup({**row,'result':'{"summary":"Host update state: staged"}'},7,'token'),'')
+        self.assertIn('host-verify',host_followup({**row,'operation':'host-activate','target':rev},7,'token'))

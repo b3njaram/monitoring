@@ -13,6 +13,33 @@ def field(k,label,v="",kind="text",required=False,hint=""):
 def post(csrf,path,label,fields=None,cls="secondary"):
     hidden="".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k,v in (fields or {}).items())
     return f'<form class="inline" method="post" action="{path}">{form_token(csrf)}{hidden}<button class="{cls}">{e(label)}</button></form>'
+def host_followup(job, appliance, csrf):
+    if job['state'] != 'succeeded':
+        return ''
+    operation, revision = job['operation'], job['target']
+    if operation == 'host-status':
+        summary = json.loads(job['result'])['summary'].removeprefix('Standing approval: ')
+        state = re.fullmatch(r'Host update state: (staged|rolling_back|installed|rolled_back) ([a-f0-9]{40})', summary)
+        if not state:
+            return ''
+        phase, revision = state.groups()
+        next_op = 'host-activate' if phase in ('staged','rolling_back') else 'host-verify'
+    elif operation == 'host-activate':
+        next_op = 'host-verify'
+    elif operation == 'host-prepare-rollback':
+        next_op, revision = 'host-status', ''
+    elif operation == 'host-verify':
+        next_op = 'host-prepare-rollback'
+    else:
+        return ''
+    if next_op != 'host-status' and not re.fullmatch('[0-9a-f]{40}',revision):
+        return ''
+    labels = {'host-activate':'Request restart into this revision', 'host-verify':'Verify this revision after boot',
+              'host-status':'Check prepared rollback destination', 'host-prepare-rollback':'Request rollback preparation'}
+    return post(csrf,'/maintenance-request',labels[next_op],
+                {'id':appliance,'operation':next_op,'revision':revision})
+
+
 def health(row):
     if not row:return None,"Not enrolled","neutral"
     try:
@@ -140,11 +167,16 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             else:body.append('<p>No current customer-authorized access report.</p><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form>')
         if cfg and agent and not agent['revoked'] and r['consent'] and ssh_support.active(db,agent['id']) and ssh_support.known_hosts(db,agent['id']) and ssh_support.transport()=='cloudflare':
             body.append('<h3>Signed host updates</h3><p>On the technician workstation, open Fleet’s signed host update dialog with the verified assignment for this appliance.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button>')
-        body.append('</section><section><h2>Remote maintenance requests</h2><p class="muted">The customer must approve each exact request in Owner Tools. No automatic commands or shell execution. Requests expire 30 minutes after becoming available.</p>')
+        body.append('</section><section><h2>Remote maintenance requests</h2><p class="muted">Owner Tools runs permitted routine requests under a current customer grant. Other requests require individual approval. Customers can revoke the grant at any time. Requests expire 30 minutes after becoming available.</p>')
         if agent and not agent["revoked"] and r["consent"]:
             body.append('<form method="post" action="/maintenance-request" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target (restart, service events or vendor update)</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact host revision (including activation and rollback) or approved package tag</span><input name="revision" maxlength="40"></label><label class="field"><span>Available at (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
-            for job in maintenance_requests.history(db,agent["id"]):
+            history=maintenance_requests.history(db,agent["id"])
+            latest_host=next((job["id"] for job in history if job["operation"].startswith("host-")),None)
+            outstanding=any(job["state"] in ("pending","claimed") for job in history)
+            for job in history:
                 body.append('<p>'+e(job["operation"]+' '+job["target"]+' · '+job["state"]+' · Available '+(job["available"] or job["created"]))+((' · '+e(json.loads(job["result"])["summary"])) if job["result"] else '')+'</p>')
+                if job["id"]==latest_host and not outstanding:
+                    body.append(host_followup(job,r["id"],csrf))
                 if job["state"]=="pending":body.append('<form method="post" action="/maintenance-cancel">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><input type="hidden" name="request" value="{e(job["id"])}"><button class="secondary">Cancel request</button></form>')
         else:body.append('<p>Customer support authorization and enrollment required.</p>')
         body.append('</section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
