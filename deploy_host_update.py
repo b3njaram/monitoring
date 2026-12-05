@@ -99,12 +99,20 @@ def deliver(d,identity,public,package,activate=False,*,expected=None):
         # Verify that standing admin access is real, rather than a diagnostic response.
         output=run(*ssh,'sudo -n /usr/bin/id -u',stdout=subprocess.PIPE,text=True).stdout.strip()
         if output!='0':raise ValueError('Standing administrator access is not available')
+        current=json.loads(run(*ssh,'sudo -n /usr/bin/python3 /usr/local/lib/jobbi/host_update.py status',
+                               stdout=subprocess.PIPE,text=True).stdout)
+        if (current.get('installed') != m['base'] or current.get('phase') not in ('idle','installed','rolled_back')
+                or type(current.get('sequence')) is not int or current['sequence'] >= m['sequence']):
+            raise ValueError('Current appliance revision or update sequence differs')
         remote=run(*ssh,'umask 077; /usr/bin/mktemp -d /tmp/jobbi-host-update.XXXXXXXXXX',stdout=subprocess.PIPE,text=True).stdout.strip()
         if not TEMP.fullmatch(remote):raise ValueError('Unexpected remote staging path')
         try:
             run('scp','-F',str(conf),*[str(work/name) for name in FILES],'appliance:'+remote+'/')
             run(*ssh,'sudo -n /usr/bin/python3 /usr/local/lib/jobbi/host_update.py stage '+remote+' --confirm')
-            run(*ssh,'sudo -n /usr/bin/python3 /usr/local/lib/jobbi/host_update.py status')
+            status=json.loads(run(*ssh,'sudo -n /usr/bin/python3 /usr/local/lib/jobbi/host_update.py status',
+                                  stdout=subprocess.PIPE,text=True).stdout)
+            if status.get('phase') != 'staged' or status.get('installed') != m['base'] or status.get('target') != m['target'] or status.get('sequence') != m['sequence']:
+                raise ValueError('Could not confirm the exact staged revision')
         finally:
             run(*ssh,'/usr/bin/rm -f '+ ' '.join(remote+'/'+name for name in FILES)+'; /usr/bin/rmdir '+remote)
         print('Signed target staged:',m['target'],flush=True)

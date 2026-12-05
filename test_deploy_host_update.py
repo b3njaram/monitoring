@@ -35,3 +35,13 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed after review'):
                 m.deliver(self.fixture(), Path('/fixture/key'), Path(__file__), Path('/fixture/package'), expected={'target':'a'*40})
             connect.assert_not_called()
+
+    def test_mismatched_installed_revision_stops_before_upload(self):
+        import json
+        from unittest.mock import Mock
+        manifest = {'base':'a'*40, 'target':'b'*40, 'sequence':3}
+        state = {'installed':'c'*40, 'phase':'idle', 'sequence':2}
+        with patch.object(m,'copy_package',return_value=manifest), patch.object(m,'config_file',return_value=Path('/fixture/config')), patch.object(m,'run',side_effect=[Mock(stdout='0'),Mock(stdout=json.dumps(state))]) as run:
+            with self.assertRaisesRegex(ValueError, 'revision or update sequence'):
+                m.deliver(self.fixture(), Path('/fixture/key'), Path(__file__), Path('/fixture/package'))
+            self.assertEqual(run.call_count,2)
