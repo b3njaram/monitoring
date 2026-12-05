@@ -1,0 +1,30 @@
+import tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+import deploy_host_update as m
+import base64,struct
+
+def pub(n):
+    return 'ssh-ed25519 '+base64.b64encode(struct.pack('>I',11)+b'ssh-ed25519'+struct.pack('>I',32)+bytes([n])*32).decode()
+
+class Tests(unittest.TestCase):
+    def fixture(self):
+        a='a'*32
+        return dict(schema=1,agent=a,relay='relay.example.com',relay_port=2222,forward_port=23456,relay_user='jbr_'+a[:24],jump_user='jbj_'+a[:24],support_user='jobbi-support',relay_host_key=pub(1),relay_client_key=pub(2),appliance_host_key=pub(3),technician_key=pub(4),transport='cloudflare')
+    def test_assignment_scope(self):
+        d=self.fixture()
+        self.assertEqual(m.assignment(d),d)
+        for change in ({'relay':'-oProxyCommand=bad'},{'forward_port':22},{'support_user':'root'},{'transport':'direct'},{'jump_user':'another'}):
+            with self.assertRaises(ValueError):m.assignment({**d,**change})
+    def test_config_pins_both_keys(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            p=Path(tmp);identity=p/'key';identity.write_text('fixture');identity.chmod(0o600)
+            with patch.object(m,'run') as run:
+                run.return_value.stdout=pub(4)
+                config=m.config_file(self.fixture(),identity,p).read_text()
+                self.assertIn('StrictHostKeyChecking yes',config)
+                self.assertIn('HostKeyAlias jobbi-support-'+'a'*32,config)
+                self.assertIn('ProxyCommand cloudflared access ssh --hostname relay.example.com',config)
+                self.assertIn('[relay.example.com]:2222 '+pub(1),(p/'known_hosts').read_text())
+                run.return_value.stdout=pub(3)
+                with self.assertRaises(ValueError):m.config_file(self.fixture(),identity,p)

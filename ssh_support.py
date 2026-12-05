@@ -63,8 +63,9 @@ def accept(db,t,data):
     if not cfg or not a or data['relay']!=cfg[0] or type(data['relay_port']) is not int or data['relay_port']!=cfg[2] or type(data['forward_port']) is not int or data['forward_port']!=a['forward_port'] or data['support_user']!=a['support_user']:raise ValueError('Relay assignment mismatch')
     exp=dt.datetime.fromisoformat(data['expires']);now=enrollment.now()
     if exp.tzinfo is None or not now<exp<=now+dt.timedelta(minutes=61):raise ValueError('Invalid session expiration')
+    previous=active(db,agent)
     db.execute('INSERT INTO ssh_sessions(agent,expires,received) VALUES(?,?,?) ON CONFLICT(agent) DO UPDATE SET expires=excluded.expires,received=excluded.received',(agent,exp.isoformat(),now.isoformat()))
-    event(db,agent,'customer_session_reported')
+    if not previous:event(db,agent,'customer_session_reported')
 def active(db,agent):
     try:eligible(db,agent)
     except ValueError:return None
