@@ -3,32 +3,46 @@ import datetime as dt,hmac,re,secrets,json
 import enrollment,ssh_support
 SERVICES={'dashboard','frontend','backend','prowlarr','torrserver','navidrome','jobbi-music','immich-server','immich-machine-learning','nextcloud','vaultwarden','vikunja','uptime-kuma','slskd','invidious','invidious-companion','pihole'}
 GROUPS={'all','music','movies','photos','files','passwords','tasks','dns','monitor'}
-OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status'}
+OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status','host-verify','service-events'}
 def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS maintenance_requests(
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, operation TEXT NOT NULL,
         target TEXT NOT NULL, created TEXT NOT NULL, expires TEXT NOT NULL,
         state TEXT NOT NULL, updated TEXT NOT NULL, result TEXT)""")
+    if 'available' not in {row[1] for row in db.execute('PRAGMA table_info(maintenance_requests)')}:
+        db.execute('ALTER TABLE maintenance_requests ADD COLUMN available TEXT')
     db.execute('CREATE INDEX IF NOT EXISTS maintenance_agent ON maintenance_requests(agent,created)')
 def validate(op,target):
     if not isinstance(op,str) or not isinstance(target,str) or op not in OPERATIONS:raise ValueError('Unsupported maintenance request')
-    if op=='restart' and target in SERVICES:return
+    if op in ('restart','service-events') and target in SERVICES:return
+    if op=='host-verify' and re.fullmatch('[0-9a-f]{40}',target):return
     if op=='vendor-update' and target in GROUPS:return
-    if op not in ('restart','vendor-update') and target=='':return
+    if op not in ('restart','vendor-update','service-events','host-verify') and target=='':return
     raise ValueError('Unsupported maintenance target')
 def expire(db,agent):
     now=enrollment.now().isoformat()
     db.execute("UPDATE maintenance_requests SET state='expired',updated=? WHERE agent=? AND state='pending' AND expires<=?",(now,agent,now))
     # A claimed operation might have run even if its result was lost. Never retry it.
     db.execute("UPDATE maintenance_requests SET state='unknown',updated=? WHERE agent=? AND state='claimed' AND updated<=?",(now,agent,(enrollment.now()-dt.timedelta(hours=6)).isoformat()))
-def queue(db,rid,op,target):
+def queue(db,rid,op,target,scheduled=None):
     validate(op,target)
     row=db.execute('SELECT id FROM fleet_agents WHERE appliance=?',(rid,)).fetchone()
     if not row:raise ValueError('Enroll appliance first')
     agent=row['id'];ssh_support.eligible(db,agent);expire(db,agent)
     if db.execute("SELECT 1 FROM maintenance_requests WHERE agent=? AND state IN ('pending','claimed')",(agent,)).fetchone():raise ValueError('Resolve outstanding request first')
-    now=enrollment.now();ident=secrets.token_hex(16)
-    db.execute('INSERT INTO maintenance_requests VALUES(?,?,?,?,?,?,?,?,NULL)',(ident,agent,op,target,now.isoformat(),(now+dt.timedelta(minutes=30)).isoformat(),'pending',now.isoformat()))
+    now=enrollment.now()
+    available=now
+    if scheduled:
+        if not isinstance(scheduled,str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}',scheduled):
+            raise ValueError('Use a scheduled UTC time')
+        available=dt.datetime.fromisoformat(scheduled).replace(tzinfo=dt.timezone.utc)
+        if not now<available<=now+dt.timedelta(days=30):
+            raise ValueError('Schedule within the next 30 days')
+    ident=secrets.token_hex(16)
+    db.execute('''INSERT INTO maintenance_requests(id,agent,operation,target,created,expires,state,updated,available)
+                  VALUES(?,?,?,?,?,?,?,?,?)''',
+               (ident,agent,op,target,now.isoformat(),(available+dt.timedelta(minutes=30)).isoformat(),
+                'pending',now.isoformat(),available.isoformat()))
     return ident
 def history(db,agent):
     expire(db,agent)
@@ -44,14 +58,14 @@ def accept(db,t,q):
     agent=q.get('agent');authenticate(db,t,agent);expire(db,agent)
     action=q.get('action')
     if action=='list' and set(q)=={'agent','action'}:
-        row=db.execute("SELECT * FROM maintenance_requests WHERE agent=? AND state='pending' ORDER BY created LIMIT 1",(agent,)).fetchone()
+        row=db.execute("SELECT * FROM maintenance_requests WHERE agent=? AND state='pending' AND (available IS NULL OR available<=?) ORDER BY created LIMIT 1",(agent,enrollment.now().isoformat())).fetchone()
         return {'request':public(row) if row else None}
     if not enrollment.ident(q.get('id')):raise ValueError('Invalid request identity')
     row=db.execute('SELECT * FROM maintenance_requests WHERE id=? AND agent=?',(q['id'],agent)).fetchone()
     if not row:raise ValueError('Unknown request')
     if action in ('claim','reject') and set(q)=={'agent','action','id','operation','target'}:
         validate(q['operation'],q['target'])
-        if row['state']!='pending' or any(q[k]!=row[k] for k in ('operation','target')):raise ValueError('Request changed or expired')
+        if row['state']!='pending' or (row['available'] and row['available']>enrollment.now().isoformat()) or any(q[k]!=row[k] for k in ('operation','target')):raise ValueError('Request changed or expired')
         db.execute('UPDATE maintenance_requests SET state=?,updated=? WHERE id=?',('claimed' if action=='claim' else 'rejected',enrollment.now().isoformat(),row['id']))
         return {'request':public(row)} if action=='claim' else {'ok':True}
     if action=='finish' and set(q)=={'agent','action','id','result'}:

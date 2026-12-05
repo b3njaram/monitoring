@@ -25,5 +25,14 @@ class Tests(unittest.TestCase):
                 ident=m.queue(db,rid,'backup','')
                 db.execute('UPDATE maintenance_requests SET expires=? WHERE id=?',((device_health.now()-dt.timedelta(seconds=1)).isoformat(),ident))
                 self.assertIsNone(m.accept(db,t,{'agent':agent,'action':'list'})['request'])
+                now=device_health.now().replace(second=0,microsecond=0)
+                scheduled=(now+dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')
+                ident=m.queue(db,rid,'host-verify','c'*40,scheduled)
+                claim={'agent':agent,'action':'claim','id':ident,'operation':'host-verify','target':'c'*40}
+                self.assertIsNone(m.accept(db,t,{'agent':agent,'action':'list'})['request'])
+                with self.assertRaises(ValueError):m.accept(db,t,claim)
+                with patch.object(enrollment,'now',return_value=now+dt.timedelta(hours=1,minutes=1)):
+                    self.assertEqual(m.accept(db,t,{'agent':agent,'action':'list'})['request']['id'],ident)
+                    self.assertEqual(m.accept(db,t,claim)['request']['target'],'c'*40)
                 enrollment.revoke(db,agent)
                 with self.assertRaises(ValueError):m.accept(db,t,{'agent':agent,'action':'list'})

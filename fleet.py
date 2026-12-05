@@ -32,6 +32,8 @@ def connect():
     db.execute("""CREATE TABLE IF NOT EXISTS rollout(
     id INTEGER PRIMARY KEY, appliance INTEGER NOT NULL, release TEXT NOT NULL,
     status TEXT NOT NULL, created TEXT NOT NULL, UNIQUE(appliance,release))""")
+    if 'verification' not in {r[1] for r in db.execute('PRAGMA table_info(rollout)')}:
+        db.execute('ALTER TABLE rollout ADD COLUMN verification TEXT')
     device_health.schema(db)
     discovery.schema(db)
     enrollment.schema(db)
@@ -169,7 +171,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     db.execute("BEGIN IMMEDIATE")
                     rid=int(f.get("id",[""])[0])
                     if self.path=="/maintenance-request":
-                        maintenance_requests.queue(db,rid,f.get("operation",[""])[0],f.get("target",[""])[0])
+                        operation=f.get("operation",[""])[0]
+                        target=f.get("revision" if operation=="host-verify" else "target",[""])[0].strip()
+                        maintenance_requests.queue(db,rid,operation,target,f.get("scheduled",[""])[0])
                     else:maintenance_requests.cancel(db,rid,f.get("request",[""])[0])
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
                 elif self.path=="/ssh-import":
@@ -217,15 +221,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     alias=f.get("alias",[""])[0]
                     if alias.startswith("agent-"):raise ValueError("Revoke the agent instead")
                     db.execute("UPDATE discovered SET state='dismissed' WHERE alias=? AND state='draft'",(alias,))
+                elif self.path=="/verify-rollout":
+                    db.execute("BEGIN IMMEDIATE")
+                    plan=db.execute("SELECT * FROM rollout WHERE id=? AND status='planned'",
+                                    (int(f.get("id",[""])[0]),)).fetchone()
+                    if not plan or not re.fullmatch('[0-9a-f]{40}',plan['release']):
+                        raise ValueError("Select a rollout with an exact revision")
+                    if plan['verification']:
+                        previous=db.execute("SELECT state FROM maintenance_requests WHERE id=?",
+                                            (plan['verification'],)).fetchone()
+                        if previous and previous['state'] in ('pending','claimed','succeeded'):
+                            raise ValueError("Verification already requested or completed")
+                    ident=maintenance_requests.queue(db,plan['appliance'],'host-verify',plan['release'],
+                                                     f.get("scheduled",[""])[0])
+                    db.execute("UPDATE rollout SET verification=? WHERE id=?",(ident,plan['id']))
                 elif self.path=="/cancel-rollout":
-                    db.execute("UPDATE rollout SET status='cancelled' WHERE id=? AND status='planned'",(int(f.get("id",[""])[0]),))
+                    db.execute("BEGIN IMMEDIATE")
+                    ident=int(f.get("id",[""])[0])
+                    db.execute("""UPDATE maintenance_requests SET state='cancelled',updated=? WHERE state='pending'
+                                  AND id=(SELECT verification FROM rollout WHERE id=? AND status='planned')""",
+                               (dt.datetime.now(dt.timezone.utc).isoformat(),ident))
+                    db.execute("UPDATE rollout SET status='cancelled' WHERE id=? AND status='planned'",(ident,))
                 elif self.path=="/settings":
                     for key in ("support","warranty"):
                         value=int(f.get(key,[""])[0])
                         if not 0<=value<=120:raise ValueError("Invalid coverage")
                         db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
+            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/verify-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():
