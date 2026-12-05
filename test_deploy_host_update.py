@@ -28,3 +28,10 @@ class Tests(unittest.TestCase):
                 self.assertIn('[relay.example.com]:2222 '+pub(1),(p/'known_hosts').read_text())
                 run.return_value.stdout=pub(3)
                 with self.assertRaises(ValueError):m.config_file(self.fixture(),identity,p)
+
+    def test_changed_package_stops_before_connecting(self):
+        from unittest.mock import Mock
+        with patch.object(m, 'copy_package', return_value={'target': 'b'*40}), patch.object(m, 'config_file', new=Mock()) as connect:
+            with self.assertRaisesRegex(ValueError, 'changed after review'):
+                m.deliver(self.fixture(), Path('/fixture/key'), Path(__file__), Path('/fixture/package'), expected={'target':'a'*40})
+            connect.assert_not_called()

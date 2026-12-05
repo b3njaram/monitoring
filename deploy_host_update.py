@@ -88,10 +88,12 @@ Host appliance
     conf.chmod(0o600)
     return conf
 
-def deliver(d,identity,public,package,activate=False):
+def deliver(d,identity,public,package,activate=False,*,expected=None):
     with tempfile.TemporaryDirectory(prefix='jobbi-update-',dir='/tmp') as tmp:
         work=Path(tmp)
         m=copy_package(package,work,public.resolve(strict=True))
+        if expected is not None and m != expected:
+            raise ValueError('Package changed after review')
         conf=config_file(d,identity,work)
         ssh=['ssh','-F',str(conf),'appliance']
         # Verify that standing admin access is real, rather than a diagnostic response.
