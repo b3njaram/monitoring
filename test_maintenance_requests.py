@@ -43,5 +43,13 @@ class Tests(unittest.TestCase):
                 self.assertIsNone(db.execute("SELECT verification FROM rollout WHERE id=?",(plan,)).fetchone()[0])
                 fleet.verify_rollouts(db,[plan],None)
                 self.assertEqual(m.accept(db,t,{'agent':agent,'action':'list'})['request']['target'],'e'*40)
+                pending=m.accept(db,t,{'agent':agent,'action':'list'})['request']
+                m.cancel(db,rid,pending['id'])
+                install=db.execute("INSERT INTO rollout(appliance,release,status,created) VALUES(?,?,'planned',?)",
+                                   (rid,'jobbi-home-v1.0.0',device_health.now().isoformat())).lastrowid
+                fleet.request_rollouts(db,[install],None,'package-update')
+                req=m.accept(db,t,{'agent':agent,'action':'list'})['request']
+                self.assertEqual((req['operation'],req['target']),('package-update','jobbi-home-v1.0.0'))
+                self.assertEqual(db.execute('SELECT installation FROM rollout WHERE id=?',(install,)).fetchone()[0],req['id'])
                 enrollment.revoke(db,agent)
                 with self.assertRaises(ValueError):m.accept(db,t,{'agent':agent,'action':'list'})

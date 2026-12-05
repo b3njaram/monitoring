@@ -142,7 +142,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             body.append('<h3>Signed host updates</h3><p>On the technician workstation, open Fleet’s signed host update dialog with the verified assignment for this appliance.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button>')
         body.append('</section><section><h2>Remote maintenance requests</h2><p class="muted">The customer must approve each exact request in Owner Tools. No automatic commands or shell execution. Requests expire 30 minutes after becoming available.</p>')
         if agent and not agent["revoked"] and r["consent"]:
-            body.append('<form method="post" action="/maintenance-request" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target (restart, service events or vendor update)</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact installed revision (host verification or rollback preparation)</span><input name="revision" maxlength="40"></label><label class="field"><span>Available at (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
+            body.append('<form method="post" action="/maintenance-request" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target (restart, service events or vendor update)</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact host revision or approved package tag</span><input name="revision" maxlength="40"></label><label class="field"><span>Available at (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
             for job in maintenance_requests.history(db,agent["id"]):
                 body.append('<p>'+e(job["operation"]+' '+job["target"]+' · '+job["state"]+' · Available '+(job["available"] or job["created"]))+((' · '+e(json.loads(job["result"])["summary"])) if job["result"] else '')+'</p>')
                 if job["state"]=="pending":body.append('<form method="post" action="/maintenance-cancel">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><input type="hidden" name="request" value="{e(job["id"])}"><button class="secondary">Cancel request</button></form>')
@@ -173,10 +173,15 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append('</select></label><button class="primary">Plan release</button></form></section><section><h2>Rollout history</h2>')
         plans=list(db.execute("""SELECT rollout.*,appliances.client,CASE WHEN maintenance_requests.state='pending' AND maintenance_requests.expires<=?
                                       THEN 'expired' ELSE maintenance_requests.state END AS verification_state,
-                                 maintenance_requests.available,maintenance_requests.result
+                                 maintenance_requests.available,maintenance_requests.result,
+                                 CASE WHEN install.state='pending' AND install.expires<=? THEN 'expired'
+                                      ELSE install.state END AS installation_state,
+                                 install.result AS installation_result
                                  FROM rollout JOIN appliances ON appliances.id=rollout.appliance
                                  LEFT JOIN maintenance_requests ON maintenance_requests.id=rollout.verification
-                                 WHERE appliances.removed IS NULL ORDER BY rollout.id DESC""",(dt.datetime.now(dt.timezone.utc).isoformat(),)))
+                                 LEFT JOIN maintenance_requests AS install ON install.id=rollout.installation
+                                 WHERE appliances.removed IS NULL ORDER BY rollout.id DESC""",
+                              (dt.datetime.now(dt.timezone.utc).isoformat(),)*2))
         if not plans:empty("No rollout plans","Choose an approved release to create a plan.")
         if any(r['status']=='planned' and re.fullmatch('[0-9a-f]{40}',r['release']) and
                r['verification_state'] not in ('pending','claimed','succeeded') for r in plans):
@@ -184,14 +189,25 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                         '<label class="field"><span>Verify after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
                         '<button class="primary">Request verification for selected plans</button></form>')
 
+        if any(r['status']=='planned' and maintenance_requests.PACKAGE_TAG.fullmatch(r['release'])
+               and r['installation_state'] not in ('pending','claimed','succeeded') for r in plans):
+            body.append('<form id="install-selected" method="post" action="/install-rollout" class="filters">'+form_token(csrf)+
+                        '<label class="field"><span>Install after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
+                        '<button class="primary">Request installation for selected plans</button></form>')
         for r in plans:
             body.append(f'<div class="history"><div><strong>{e(r["client"])}</strong><p>{e(r["release"])} · {e(r["created"])}</p></div>{chip(r["status"])}</div>')
+            installed=r['installation_state']
+            if installed:
+                result=json.loads(r['installation_result'])['summary'] if r['installation_result'] else ''
+                body.append('<p>Installation: '+e(installed)+((' · '+e(result)) if result else '')+'</p>')
+            if r['status']=='planned' and maintenance_requests.PACKAGE_TAG.fullmatch(r['release']) and installed not in ('pending','claimed','succeeded'):
+                body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="install-selected"> Select installation for {e(r["client"])}</label>')
             state=r['verification_state']
             if state:
                 result=json.loads(r['result'])['summary'] if r['result'] else ''
                 body.append('<p>Verification: '+e(state)+((' · '+e(r['available'])) if r['available'] else '')+
                             ((' · '+e(result)) if result else '')+'</p>')
-            if r['status']=='planned' and state not in ('claimed','succeeded'):
+            if r['status']=='planned' and state not in ('claimed','succeeded') and installed not in ('claimed','succeeded'):
                 if re.fullmatch('[0-9a-f]{40}',r['release']) and state!='pending':
                     body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="verify-selected"> Select verification for {e(r["client"])}</label>')
                 body.append(post(csrf,"/cancel-rollout","Cancel",{"id":r["id"]}))
