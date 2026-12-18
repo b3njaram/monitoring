@@ -12,3 +12,4 @@
 !ssh_support.py
 !maintenance_requests.py
 !provision_relay.py
+!fleet_ssh_cli.py
