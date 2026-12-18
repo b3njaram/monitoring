@@ -127,14 +127,30 @@ def allocate(used):
             except OSError:continue
             return port
     raise ValueError('No free relay listener')
-def assign(prepared,technician):
+def assign(prepared,technician,resume=False):
     d=validate_prepare(prepared);technician=key(technician)
     cfg=read_json(ROOT/'settings.json',True);host_port(cfg['relay'],cfg['relay_port'])
     if cfg.get('transport','direct') not in ('direct','cloudflare'):raise ValueError('Invalid relay transport')
     ident=d['agent'];path=ROOT/'assignments'/ident
     with (ROOT/'assign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        if path.exists() or path.is_symlink():raise ValueError('Existing assignment: review before changing')
+        if path.exists() or path.is_symlink():
+            if not resume:raise ValueError('Existing assignment: review before changing')
+            old=read_json(path,True)
+            if any(old.get(k)!=v for k,v in {**d,**cfg,'technician_key':technician}.items()):
+                raise ValueError('Existing assignment differs; no keys changed')
+            port=old['forward_port']
+            device='jbr_'+ident[:24];jump='jbj_'+ident[:24]
+            if old.get('relay_user')!=device or old.get('jump_user')!=jump or type(port) is not int or not 20000<=port<=59999:
+                raise ValueError('Existing assignment invalid')
+            for name,expected in ((device,device_key(d['relay_client_key'],port)),(jump,tech_key(technician,port))):
+                f=ROOT/'keys'/name
+                st=f.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022 or f.read_text()!=expected:
+                    raise ValueError('Existing relay keys differ or were revoked')
+            if old.get('relay_host_key')!=key((ROOT/'host_ed25519.pub').read_text()):
+                raise ValueError('Relay host key changed')
+            return old
         records=[read_json(p,True) for p in (ROOT/'assignments').iterdir() if ID.fullmatch(p.name)]
         used={r['forward_port'] for r in records}
         port=allocate(used)
@@ -162,11 +178,11 @@ def revoke(agent):
         subprocess.run(['/usr/bin/pkill','-TERM','-u',str(u.pw_uid)],check=False,timeout=10,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     return {'revoked':True,'agent':agent}
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['init','assign','revoke']);p.add_argument('--host');p.add_argument('--port',type=int,default=2222);p.add_argument('--transport',choices=['direct','cloudflare'],default='direct');p.add_argument('--prepared',type=Path);p.add_argument('--technician-key',type=Path);p.add_argument('--agent');p.add_argument('--confirm',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['init','assign','revoke']);p.add_argument('--host');p.add_argument('--port',type=int,default=2222);p.add_argument('--transport',choices=['direct','cloudflare'],default='direct');p.add_argument('--prepared',type=Path);p.add_argument('--technician-key',type=Path);p.add_argument('--agent');p.add_argument('--confirm',action='store_true');p.add_argument('--resume',action='store_true');a=p.parse_args()
     if os.geteuid()!=0 or not a.confirm:p.error('Dedicated relay administrator and explicit --confirm required')
     os.umask(0o077)
     if a.action=='init' and a.host:result=init(a.host,a.port,a.transport)
-    elif a.action=='assign' and a.prepared and a.technician_key:result=assign(read_json(a.prepared),a.technician_key.read_text())
+    elif a.action=='assign' and a.prepared and a.technician_key:result=assign(read_json(a.prepared),a.technician_key.read_text(),a.resume)
     elif a.action=='revoke' and a.agent:result=revoke(a.agent)
     else:p.error('Missing action arguments')
     print(json.dumps(result,indent=2))

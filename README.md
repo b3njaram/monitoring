@@ -143,3 +143,50 @@ Use Prepare Host Rollback to request a rollback for an exact currently installed
 Create rollout plans using an exact published tag such as `jobbi-home-v1.0.0` and select up to 25 plans to request package installation. Fleet schedules an individual request per enrolled appliance and records outcomes independently. Appliances use the existing compatible-release, immutable-image, backup and cutover checks. A request can run under a customer grant for that exact tag or receive individual approval. Unknown or unpublished packages fail closed.
 
 Use Host Activate after staging to request a restart into the exact signed target. For a prepared rollback, specify the retained revision. The customer approves the restart in Owner Tools. The Fleet request records restart acceptance when reachable. Request Host Verify after reboot to confirm the observed revision and application health.
+
+### Quick SSH setup (no manual JSON transfers)
+
+For a new customer appliance, use the technician's trusted workstation during
+installation (or while the appliance's normal administrative SSH is reachable).
+The relay and Fleet services run on the same Linux host, as in the Mac mini
+deployment. Both normal administrative SSH host keys must already be verified;
+the tool refuses unknown or changed host keys. The appliance must already be
+enrolled in Fleet, attached to the authorized customer record, and have the
+owner's permission for SSH provisioning. The dedicated relay and Cloudflare
+route (if applicable) must already be initialized as described above.
+
+Update the Fleet checkout on the relay and rebuild the existing services, without
+replacing its private data:
+
+    cd ~/monitoring
+    git pull --ff-only
+    docker compose --profile reporting up -d --build fleet receiver
+
+On the technician workstation, clone or update the monitoring checkout, then run
+one command. Replace the example login addresses as appropriate:
+
+    python3 quick_ssh.py --appliance owner@192.168.1.214 --relay admin@macmini2012
+
+Use `--instance /exact/installed/instance` for a non-pilot installation and
+`--fleet-dir /exact/relay/checkout` if the relay checkout is not ~/monitoring.
+The tool prompts for explicit authorization and the existing sudo credentials
+on the two SSH connections as needed. It generates a per-appliance technician
+key locally (choose a passphrase), exchanges only public provisioning data,
+allocates the listener, imports it into Fleet, configures the isolated appliance
+listener and writes a dedicated local SSH config with both pinned host keys.
+No root network enrollment API or service token is introduced. There is no need
+to paste any JSON or open customer router ports.
+
+On the appliance, refresh Owner Tools > SSH support and grant standing full
+administrator access once **only if the owner explicitly agrees**. The tool
+does not grant standing access, start a tunnel or enable it on behalf of the
+customer. Once the authorized tunnel reports active, use the printed connection
+command or Fleet's Copy quick SSH command. Test from another network. Revocation
+and the advanced/manual provisioning path remain unchanged.
+
+If setup fails, the command stops; an exact previously provisioned relay
+assignment can be resumed, but missing/revoked keys, mismatched identities or
+partially configured appliance listeners require local review. Do not delete
+existing keys or reset customer permissions simply to retry. The workstation
+private key stays under ~/.ssh/jobbi-support/<agent>/ (or the explicitly chosen
+local key), not on the relay or Fleet container.

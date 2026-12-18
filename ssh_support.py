@@ -17,6 +17,7 @@ def schema(db):
     db.execute('CREATE TABLE IF NOT EXISTS ssh_assignments (agent TEXT PRIMARY KEY, forward_port INTEGER UNIQUE NOT NULL, support_user TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_sessions (agent TEXT PRIMARY KEY, expires TEXT NOT NULL, received TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_provisioned (agent TEXT PRIMARY KEY, jump_user TEXT NOT NULL, relay_host_key TEXT NOT NULL, appliance_host_key TEXT NOT NULL)')
+    db.execute('CREATE TABLE IF NOT EXISTS ssh_quick (agent TEXT PRIMARY KEY)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_events (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL)')
 def event(db,agent,kind):
     db.execute('INSERT INTO ssh_events(agent,event,at) VALUES(?,?,?)',(agent,kind,enrollment.now().isoformat()))
@@ -32,6 +33,7 @@ def assign(db,rid,port,user):
     if active(db,agent):raise ValueError('End current support session before changing assignment')
     db.execute('INSERT INTO ssh_assignments(agent,forward_port,support_user) VALUES(?,?,?) ON CONFLICT(agent) DO UPDATE SET forward_port=excluded.forward_port,support_user=excluded.support_user',(agent,port,user))
     db.execute('DELETE FROM ssh_provisioned WHERE agent=?',(agent,))
+    db.execute('DELETE FROM ssh_quick WHERE agent=?',(agent,))
     event(db,agent,'assignment_saved')
 def import_assignment(db,rid,d):
     cfg=settings()
