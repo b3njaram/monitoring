@@ -4,7 +4,7 @@
 Uses existing SSH access to both hosts, strict host-key verification and local
 sudo prompts. No new public API, no stored passwords, no private-key transfers.
 """
-import argparse,base64,json,os,re,shlex,stat,subprocess,sys
+import argparse,base64,json,os,re,shlex,shutil,stat,subprocess,sys
 from pathlib import Path
 from provision_relay import key,validate_prepare,ID,host_port
 
@@ -163,6 +163,12 @@ def enroll(a):
     fleet_cmd=fleet_cd+'docker compose exec -T fleet python /app/fleet_ssh_cli.py '
     cfg=remote(a.relay,fleet_cmd+command('check',agent))
     if cfg.get('agent')!=agent:raise ValueError('Fleet did not confirm this appliance')
+    if cfg.get('transport')=='cloudflare':
+        if not shutil.which('cloudflared'):
+            raise ValueError('Install the Cloudflare SSH client on this technician workstation and rerun')
+        check=remote(a.appliance,"if test -x /usr/bin/cloudflared; then printf '{\"available\":true}'; else printf '{\"available\":false}'; fi")
+        if check.get('available') is not True:
+            raise ValueError('On the appliance, run sudo bash /opt/jobbi-aio/scripts/install-cloudflare-ssh-client.sh, then rerun')
     assignment=remote(a.relay,fleet_cd+'sudo python3 provision_relay.py assign --prepared "$work/prepared.json" --technician-key "$work/technician.pub" --confirm --resume',
                       {'prepared.json':json.dumps(prepared),'technician.pub':tech+'\n'})
     validate_assignment(assignment,prepared,tech,cfg)
