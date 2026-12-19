@@ -29,6 +29,17 @@ def main():
                 return relay.assign({'schema':1,'agent':agent,'relay_client_key':client,'appliance_host_key':appliance},tech)
             x=assign('a'*32,p1,a1,k1);y=assign('b'*32,p2,a2,k2)
             assert x['forward_port']!=y['forward_port'] and x['transport']==y['transport']=='cloudflare'
+            # Real disposable allocator: skip an unrelated Fleet reservation;
+            # retire an unused assignment only after its keys/listener are gone.
+            blocked=y['forward_port']+1
+            z=relay.assign({'schema':1,'agent':'c'*32,'relay_client_key':p1,'appliance_host_key':a1},k1,reserved={str(blocked):'f'*32})
+            assert z['forward_port']!=blocked
+            assert relay.retire_removed(z['agent'])
+            assert not (relay.ROOT/'assignments'/z['agent']).exists()
+            assert (relay.ROOT/'retired'/z['agent']).is_file()
+            z2=relay.assign({'schema':1,'agent':'d'*32,'relay_client_key':p1,'appliance_host_key':a1},k1,reserved={str(blocked):'f'*32})
+            assert z2['forward_port']==z['forward_port']
+            assert (relay.ROOT/'assignments'/y['agent']).is_file()
             def ssh(identity,user,*options):
                 return ['/usr/bin/ssh','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','ConnectTimeout=5','-o','ExitOnForwardFailure=yes','-i',str(identity),'-p','2222',*options,user+'@127.0.0.1']
             def reject(args):
@@ -78,3 +89,4 @@ def main():
                 except subprocess.TimeoutExpired:p.kill();p.wait()
             subprocess.run(['/usr/bin/systemctl','stop','jobbi-relay.service'],check=False)
 if __name__=='__main__':main()
+

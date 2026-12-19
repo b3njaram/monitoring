@@ -190,3 +190,24 @@ partially configured appliance listeners require local review. Do not delete
 existing keys or reset customer permissions simply to retry. The workstation
 private key stays under ~/.ssh/jobbi-support/<agent>/ (or the explicitly chosen
 local key), not on the relay or Fleet container.
+
+
+### Guided cross-network SSH setup
+
+On the existing relay/Fleet host, rebuild Fleet and receiver, then run
+`bash install-guided-relay.sh` as the normal operator (sudo is required for
+the root-owned worker). This assumes the existing dedicated relay is configured
+and running. The timer processes public assignment requests; it does not start
+customer tunnels. Re-run the installer after updating worker code.
+
+Open an enrolled appliance in Fleet and select **Set up SSH support**. In Owner
+Tools, check guided setup, approve sending public keys, then check again and
+compare the relay and fingerprints with Fleet before approving configuration.
+Start a temporary diagnostic session separately in Owner Tools. Fleet's explicit
+test button checks that session using the locally generated technician key.
+Existing manually provisioned assignments retain their keys; if the private
+technician key is on another workstation, Fleet cannot test with it.
+
+Retry an interrupted setup from the same appliance. Removed and revoked
+appliances' relay assignments are retired only after their dedicated listener
+is gone; revoked but nonremoved appliances retain their reservation.

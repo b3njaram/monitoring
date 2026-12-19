@@ -127,19 +127,23 @@ def allocate(used):
             except OSError:continue
             return port
     raise ValueError('No free relay listener')
-def assign(prepared,technician,resume=False):
+def assign(prepared,technician,resume=False,reserved=None):
     d=validate_prepare(prepared);technician=key(technician)
     cfg=read_json(ROOT/'settings.json',True);host_port(cfg['relay'],cfg['relay_port'])
     if cfg.get('transport','direct') not in ('direct','cloudflare'):raise ValueError('Invalid relay transport')
     ident=d['agent'];path=ROOT/'assignments'/ident
     with (ROOT/'assign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        retired=ROOT/'retired'/ident
+        if retired.exists() or retired.is_symlink():raise ValueError('Retired relay identity cannot be reused')
+        reserved=reserved or {}
         if path.exists() or path.is_symlink():
             if not resume:raise ValueError('Existing assignment: review before changing')
             old=read_json(path,True)
             if any(old.get(k)!=v for k,v in {**d,**cfg,'technician_key':technician}.items()):
                 raise ValueError('Existing assignment differs; no keys changed')
             port=old['forward_port']
+            if str(port) in reserved and reserved[str(port)]!=ident:raise ValueError('Relay port belongs to another active Fleet appliance')
             device='jbr_'+ident[:24];jump='jbj_'+ident[:24]
             if old.get('relay_user')!=device or old.get('jump_user')!=jump or type(port) is not int or not 20000<=port<=59999:
                 raise ValueError('Existing assignment invalid')
@@ -152,7 +156,7 @@ def assign(prepared,technician,resume=False):
                 raise ValueError('Relay host key changed')
             return old
         records=[read_json(p,True) for p in (ROOT/'assignments').iterdir() if ID.fullmatch(p.name)]
-        used={r['forward_port'] for r in records}
+        used={r['forward_port'] for r in records}|{int(p) for p,a in reserved.items() if a!=ident}
         port=allocate(used)
         device='jbr_'+ident[:24];jump='jbj_'+ident[:24]
         if any(r['relay_user']==device or r['jump_user']==jump for r in records):raise ValueError('Account identity collision')
@@ -177,6 +181,30 @@ def revoke(agent):
         # Only dedicated account processes, not other customers or the SSH server.
         subprocess.run(['/usr/bin/pkill','-TERM','-u',str(u.pw_uid)],check=False,timeout=10,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     return {'revoked':True,'agent':agent}
+def retire_removed(agent):
+    """Caller must have verified the Fleet tombstone. Retain reservation on any failure."""
+    if not isinstance(agent,str) or not ID.fullmatch(agent):raise ValueError('Invalid relay agent')
+    with (ROOT/'assign.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        path=ROOT/'assignments'/agent
+        if not path.exists():return False
+        d=read_json(path,True)
+        revoke(agent)
+        # Key removal and termination precede reuse. Do not reuse a listener
+        # while either dedicated account has processes or the port is bound.
+        for name in (d['relay_user'],d['jump_user']):
+            uid=pwd.getpwnam(name).pw_uid
+            p=subprocess.run(['/usr/bin/pgrep','-u',str(uid)],check=False,timeout=10,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if p.returncode!=1:raise ValueError('Relay sessions still draining; reservation retained')
+        with socket.socket() as sock:
+            try:sock.bind(('127.0.0.1',d['forward_port']))
+            except OSError:raise ValueError('Relay listener still occupied; reservation retained') from None
+        directory(ROOT/'retired',0o700)
+        dest=ROOT/'retired'/agent
+        if dest.exists() or dest.is_symlink():raise ValueError('Retired identity already recorded')
+        path.rename(dest)
+        return True
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['init','assign','revoke']);p.add_argument('--host');p.add_argument('--port',type=int,default=2222);p.add_argument('--transport',choices=['direct','cloudflare'],default='direct');p.add_argument('--prepared',type=Path);p.add_argument('--technician-key',type=Path);p.add_argument('--agent');p.add_argument('--confirm',action='store_true');p.add_argument('--resume',action='store_true');a=p.parse_args()
     if os.geteuid()!=0 or not a.confirm:p.error('Dedicated relay administrator and explicit --confirm required')
@@ -189,3 +217,4 @@ def main():
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):sys.exit('Relay provisioning stopped; review local service and assignment records.')
+

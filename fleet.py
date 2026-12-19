@@ -4,7 +4,7 @@ import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re,
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
-import device_health, discovery, fleet_ui, enrollment, hardware, ssh_support, maintenance_requests
+import device_health, discovery, fleet_ui, enrollment, hardware, ssh_support, maintenance_requests, guided_ssh
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -41,6 +41,7 @@ def connect():
     enrollment.schema(db)
     ssh_support.schema(db)
     maintenance_requests.schema(db)
+    guided_ssh.schema(db)
     hardware.schema(db)
     if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
         db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
@@ -148,6 +149,7 @@ def remove_appliance(db,rid,confirmed):
     db.execute("UPDATE discovered SET state='dismissed' WHERE appliance=? OR (alias=? AND ?<>'')",(rid,row['host'],row['host']))
     db.execute("UPDATE appliances SET removed=?,consent=0 WHERE id=?",(discovery.now(),rid))
     cleanup_removed_appliances(db)
+    db.execute("DELETE FROM guided_ssh WHERE agent IN (SELECT id FROM fleet_agents WHERE appliance=?)",(rid,))
 def esc(x):return html.escape(str(x),quote=True)
 def field(k,label,v="",kind="text"):
     return f'<label>{esc(label)}<input name="{k}" type="{kind}" value="{esc(v)}"></label>'
@@ -237,6 +239,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         maintenance_requests.queue(db,rid,operation,target,f.get("scheduled",[""])[0])
                     else:maintenance_requests.cancel(db,rid,f.get("request",[""])[0])
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
+                elif self.path in ("/guided-ssh-setup","/guided-ssh-test"):
+                    db.execute("BEGIN IMMEDIATE")
+                    rid=int(f.get("id",[""])[0])
+                    try:
+                        (guided_ssh.queue if self.path=="/guided-ssh-setup" else guided_ssh.ask_test)(db,rid)
+                    except ValueError as exc:
+                        db.rollback();self.send(400,page(db,"device",{"id":str(rid),"_guided_error":str(exc)}));return
+                    db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid)+"#cross-network")]);return
                 elif self.path=="/ssh-import":
                     db.execute("BEGIN IMMEDIATE")
                     rid=int(f.get("id",[""])[0]);ssh_support.import_assignment(db,rid,json.loads(f.get("assignment",[""])[0]))
@@ -322,4 +332,5 @@ def main():
     if bind not in ("127.0.0.1","0.0.0.0"):raise SystemExit("Invalid bind address")
     http.server.ThreadingHTTPServer((bind,PORT),Handler).serve_forever()
 if __name__=="__main__":main()
+
 
