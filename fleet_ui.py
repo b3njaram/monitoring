@@ -7,6 +7,15 @@ def e(x):return html.escape(str(x),quote=True)
 def url(view,**kw):return "/?"+urlencode({"view":view,**kw})
 def link(label,view,cls="secondary",**kw):return f'<a class="button {cls}" href="{e(url(view,**kw))}">{e(label)}</a>'
 def chip(label,tone="neutral"):return f'<span class="chip {tone}">{e(label)}</span>'
+SERVICE_STYLES={
+    "Jobbi Music":("♫","purple"),"StreamHub":("▶","blue"),"Immich":("▧","good"),
+    "Nextcloud":("☁","blue"),"Vikunja":("✓","good"),"Uptime Kuma":("♥","warning"),
+    "Vaultwarden":("◇","purple"),"Soulseek":("♫","purple"),"Invidious":("▶","blue"),
+    "Pi-hole":("⊘","good"),"Prowlarr":("◎","warning"),"Tailscale":("↔","blue"),
+}
+def service_chip(label):
+    icon,tone=SERVICE_STYLES.get(label,("▪","neutral"))
+    return f'<span class="chip service-tag {tone}"><span aria-hidden="true">{e(icon)}</span>{e(label)}</span>'
 def form_token(csrf):return f'<input type="hidden" name="csrf" value="{e(csrf)}">'
 def field(k,label,v="",kind="text",required=False,hint=""):
     return f'<label class="field"><span>{e(label)}</span><input name="{e(k)}" type="{kind}" value="{e(v)}" {"required" if required else ""}>{("<small>"+e(hint)+"</small>") if hint else ""}</label>'
@@ -50,8 +59,14 @@ def health(row):
         if (r.get("alerts") or 0)>0 or r.get("backup") in ("stale","review","mount_unavailable") or r.get("raid") in ("degraded","review"):return r,"Needs attention","warning"
         return r,"Recent report","good"
     except (ValueError,TypeError,KeyError):return None,"Unknown","neutral"
-def metric(label,value,detail=""):
-    return f'<div class="metric"><small>{e(label)}</small><strong>{e(value)}</strong><span>{e(detail)}</span></div>'
+def metric(label,value,detail="",icon="▣",tone="good"):
+    return f'<div class="metric tone-{tone}"><span class="tile-icon" aria-hidden="true">{e(icon)}</span><small>{e(label)}</small><strong>{e(value)}</strong><span>{e(detail)}</span></div>'
+def section_start(ident,title,icon,tone="good",extra=""):
+    return f'<section id="{ident}" class="tone-{tone} {extra}"><div class="section-title"><span class="section-icon" aria-hidden="true">{e(icon)}</span><h2>{e(title)}</h2></div>'
+def device_navigation():
+    items=[("cross-network","Connect remotely","↗"),("remote-support","Direct SSH","⌘"),("maintenance","Maintenance","⚙"),("health","Health & reporting","♥"),("customer","Customer details","▤"),("remove","Remove appliance","−")]
+    return '<nav class="device-jump" aria-label="Appliance actions">'+''.join(f'<a href="#{ident}"><span class="nav-icon" aria-hidden="true">{e(icon)}</span>{e(title)}</a>' for ident,title,icon in items)+'</nav>'
+
 def term(remaining,r,k):
     end,n=remaining(r["sold"],r[k])
     return f"{n} days left" if n>=0 else f"Expired {-n} days ago",str(end),n
@@ -77,7 +92,9 @@ def form(db,csrf,services,row=None,draft=None,manual=None):
         if num=="02":a.append(f'<label class="consent wide"><input name="consent" type="checkbox" value="yes" {"checked" if get("consent") else ""}><span>Customer has explicitly authorized remote support and update planning.</span></label>')
         a.append('</div></fieldset>')
     a.append('<fieldset><legend><span class="step">04</span> Installed services</legend><p class="muted">Select the applications actually installed on this appliance.</p><div class="service-picker">')
-    for s in services:a.append(f'<label><input type="checkbox" name="services" value="{e(s)}" {"checked" if s in get("services").split(", ") else ""}><span>{e(s)}</span></label>')
+    for s in services:
+        icon,tone=SERVICE_STYLES.get(s,("▪","neutral"))
+        a.append(f'<label><span class="service-icon {tone}" aria-hidden="true">{e(icon)}</span><span>{e(s)}</span><input type="checkbox" name="services" value="{e(s)}" {"checked" if s in get("services").split(", ") else ""}></label>')
     a.append('</div><label class="field notes"><span>Support notes (no passwords)</span><textarea name="notes" rows="4">'+e(get("notes"))+'</textarea></label></fieldset>')
     save_draft='<button class="secondary save-draft" type="submit" name="intent" value="draft" formnovalidate>Save draft</button>' if not row else ""
     a.append('<div class="form-actions">'+link("Cancel","appliances")+save_draft+'<button class="primary save-appliance" type="submit">Save appliance</button></div></form>')
@@ -85,7 +102,7 @@ def form(db,csrf,services,row=None,draft=None,manual=None):
 def card(r,report,remaining):
     data,label,tone=health(report)
     support,end,n=term(remaining,r,"support")
-    return f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(r["client"])}</h3><p>{e(r["location"])} · {e(r["serial"] or "No asset ID")}</p></div>{chip(label,tone)}</div><div class="card-facts"><div><small>Support</small><strong>{e(support)}</strong><span>{e(end)}</span></div><div><small>Release</small><strong>{e((data or {}).get("release",r["release"])[:12] or "Unknown")}</strong></div><div><small>Storage free</small><strong>{e(str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—")}</strong></div></div><div class="chips">{"".join(chip(s) for s in r["services"].split(", ") if s)}</div><div class="actions">{link("Open","device","primary",id=r["id"])}{link("Edit","edit",id=r["id"])}</div></article>'
+    return f'<article class="appliance"><div class="card-head"><div class="device-icon" aria-hidden="true">▣</div><div class="grow"><h3>{e(r["client"])}</h3><p>{e(r["location"])} · {e(r["serial"] or "No asset ID")}</p></div>{chip(label,tone)}</div><div class="card-facts"><div><small>Support</small><strong>{e(support)}</strong><span>{e(end)}</span></div><div><small>Release</small><strong>{e((data or {}).get("release",r["release"])[:12] or "Unknown")}</strong></div><div><small>Storage free</small><strong>{e(str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—")}</strong></div></div><div class="chips">{"".join(service_chip(s) for s in r["services"].split(", ") if s)}</div><div class="actions">{link("Open","device","primary",id=r["id"])}{link("Edit","edit",id=r["id"])}</div></article>'
 def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     params=params or {};rows=list(db.execute("SELECT * FROM appliances WHERE removed IS NULL ORDER BY client COLLATE NOCASE"))
     reports={r["appliance"]:r for r in db.execute("SELECT * FROM device_health")}
@@ -102,14 +119,14 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     current="appliances" if view in ("device","edit","add") else view
     body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">']
     for key,label,icon in nav:body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{icon}</span>{label}</a>')
-    body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><span>Management console</span><span class="private"><span class="dot"></span> Private access</span></header>')
+    body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><span>Management console</span><div class="top-right"><span class="private"><span class="dot"></span> Private access</span><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
     def heading(k,title,desc,actions=""):
         body.append(f'<div class="heading"><div><div class="eyebrow">{e(k)}</div><h1>{e(title)}</h1><p>{e(desc)}</p></div><div class="actions">{actions}</div></div>')
     def empty(title,desc,action=""):
         body.append(f'<div class="empty"><div class="empty-icon">◇</div><h3>{e(title)}</h3><p>{e(desc)}</p>{action}</div>')
     if view=="overview":
         heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
-        body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts")+metric("Active support plans",active,"Based on sale date")+metric("Updates reported",updates,"From received health reports")+metric("Needs attention",attention,"Warnings or stale reports")+'</div>')
+        body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts","▣","blue")+metric("Active support plans",active,"Based on sale date","✓","good")+metric("Updates reported",updates,"From received health reports","↗","purple")+metric("Needs attention",attention,"Warnings or stale reports","!","warning" if attention else "good")+'</div>')
         body.append('<section><div class="section-head"><div><h2>Appliances</h2><p>Recent customer records and reported health.</p></div>'+link("View all","appliances")+'</div>')
         if rows:body.append('<div class="cards">'+"".join(card(r,reports.get(r["id"]),remaining) for r in rows[:6])+'</div>')
         else:empty("Your fleet starts here","Discover an authorized appliance over SSH, or add your first customer manually.",link("Add first appliance","add","primary"))
@@ -144,26 +161,19 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         data,label,tone=health(reports.get(r["id"]))
         heading("FLEET / APPLIANCE",r["client"],r["location"]+" · "+(r["host"] or "No SSH host"),link("Edit appliance","edit",id=r["id"])+link("Back","appliances"))
         s,se,_=term(remaining,r,"support");w,we,_=term(remaining,r,"warranty")
-        body.append('<div class="metrics">'+metric("Free support",s,se)+metric("Warranty",w,we)+metric("Health",label,(data or {}).get("at","No report"))+metric("Release",(data or {}).get("release",r["release"])[:12] or "Unknown")+'</div>')
-        body.append('<section><h2>Remote support</h2><p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions">')
-        if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
-        if r["consent"] and r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
-        if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
-        if r["id"] in agents:
-            agent=agents[r["id"]];body.append(chip("Management agent revoked" if agent["revoked"] else "Outbound management agent"))
-            if not agent["revoked"]:body.append(post(csrf,"/agent-revoke","Revoke agent",{"agent":agent["id"]}))
-        body.append('</div></section>')
-        body.append('<section><h2>Cross-network SSH support</h2><p class="muted">The owner authorizes temporary diagnostics or standing administrator access in Owner Tools. Standing access reconnects automatically; Fleet never silently grants it.</p>')
+        body.append('<div class="metrics">'+metric("Free support",s,se,"✓","good" if remaining(r["sold"],r["support"])[1]>=0 else "warning")+metric("Warranty",w,we,"◇","blue" if remaining(r["sold"],r["warranty"])[1]>=0 else "warning")+metric("Health",label,(data or {}).get("at","No report"),"♥","good" if tone=="good" else "warning" if tone=="warning" else "blue")+metric("Release",(data or {}).get("release",r["release"])[:12] or "Unknown","","↗","purple")+'</div>')
+        body.append(device_navigation())
+        body.append(section_start('cross-network','Cross-network SSH support','↗','good')+'<p class="muted">The owner authorizes temporary diagnostics or standing administrator access in Owner Tools. Standing access reconnects automatically; Fleet never silently grants it.</p>')
         agent=agents.get(r["id"]);cfg=ssh_support.settings()
-        if not cfg:body.append('<p>SSH relay is not configured on Fleet.</p>')
-        elif not agent or agent["revoked"] or not r["consent"]:body.append('<p>Enrollment and customer support authorization required.</p>')
+        if not cfg:body.append('<p class="notice warning"><strong>Relay not configured.</strong> Configure the SSH relay on Fleet first.</p>')
+        elif not agent or agent["revoked"] or not r["consent"]:body.append('<p class="notice warning"><strong>Action required:</strong> enroll the appliance and authorize customer support.</p>'+link("Open discovery","discovery")+link("Edit appliance","edit",id=r["id"]))
         else:
             assignment=db.execute("SELECT * FROM ssh_assignments WHERE agent=?",(agent["id"],)).fetchone()
             current=ssh_support.active(db,agent["id"]);cmd=ssh_support.command(db,agent["id"])
             known=ssh_support.known_hosts(db,agent["id"])
             quick=bool(db.execute("SELECT 1 FROM ssh_quick WHERE agent=?",(agent["id"],)).fetchone())
             if not quick and not current:
-                body.append('<div class="ssh-quick"><h3>Quick setup</h3><p>From your trusted technician workstation, run the enrollment tool in the monitoring checkout. Use existing verified SSH access to the appliance and relay. No JSON transfers.</p><code id="quick-ssh-enroll">python3 quick_ssh.py --appliance USER@APPLIANCE_LAN_IP --relay USER@RELAY_HOST</code><button type="button" class="secondary copy-command" data-copy="quick-ssh-enroll">Copy setup command</button><p class="muted">Replace both host placeholders. The owner grants standing admin access once in Owner Tools.</p></div>')
+                body.append('<div class="ssh-quick"><h3>Quick setup</h3><p>From your trusted technician workstation, run the enrollment tool in the monitoring checkout. Use existing verified SSH access to the appliance and relay. No JSON transfers.</p><code id="quick-ssh-enroll">python3 quick_ssh.py --appliance USER@APPLIANCE_LAN_IP --relay USER@RELAY_HOST</code><button type="button" class="primary copy-command" data-copy="quick-ssh-enroll">Copy setup command</button><p class="muted">Replace both host placeholders. The owner grants standing admin access once in Owner Tools.</p></div>')
             elif quick:
                 body.append('<p class="chip">Quick relay assignment registered</p>')
             if known:body.append('<details><summary>Verified public host keys</summary><pre>'+e(known)+'</pre></details>')
@@ -171,43 +181,59 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             if current and cmd and quick:
                 quick_cmd='ssh -F ~/.ssh/jobbi-support/'+agent['id']+'/config jobbi-'+agent['id']
                 body.append('<p class="muted">On the workstation used for quick setup:</p><code id="quick-ssh-connect">'+e(quick_cmd)+'</code><button type="button" class="primary copy-command" data-copy="quick-ssh-connect">Copy quick SSH command</button>')
-            if current and cmd:body.append('<p>Customer access lease reported until '+e(current["expires"])+'. Reachability is not yet verified.</p><code id="reverse-ssh-command">'+e(cmd)+'</code><button type="button" class="secondary copy-command" data-copy="reverse-ssh-command">Copy relay SSH command</button>')
-            else:body.append('<p>No current customer-authorized access report. After setup, enable SSH support in Owner Tools.</p><details><summary>Advanced: manual listener assignment</summary><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form></details>')
+            if current and cmd:body.append('<p class="notice good"><strong>Access authorized.</strong> Customer access lease reported until '+e(current["expires"])+'. Reachability is not yet verified.</p><code id="reverse-ssh-command">'+e(cmd)+'</code><button type="button" class="secondary copy-command" data-copy="reverse-ssh-command">Copy relay SSH command</button>')
+            else:body.append('<p class="notice warning"><strong>No active access report.</strong> After setup, enable SSH support in Owner Tools.</p><details><summary>Advanced: manual listener assignment</summary><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form></details>')
         if cfg and agent and not agent['revoked'] and r['consent'] and ssh_support.active(db,agent['id']) and ssh_support.known_hosts(db,agent['id']) and ssh_support.transport()=='cloudflare':
             body.append('<h3>Signed host updates</h3><p>On the technician workstation, open Fleet’s signed host update dialog with the verified assignment for this appliance.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button>')
-        body.append('</section><section><h2>Remote maintenance requests</h2><p class="muted">Owner Tools runs permitted routine requests under a current customer grant. Other requests require individual approval. Customers can revoke the grant at any time. Requests expire 30 minutes after becoming available.</p>')
+        body.append('</section>')
+        body.append(section_start('remote-support','Direct SSH support','⌘','blue')+'<p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions">')
+        if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
+        if r["consent"] and r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
+        if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
+        if r["id"] in agents:
+            agent=agents[r["id"]];body.append(chip("Management agent revoked" if agent["revoked"] else "Outbound management agent","warning" if agent["revoked"] else "good"))
+            if not agent["revoked"]:body.append(post(csrf,"/agent-revoke","Revoke agent",{"agent":agent["id"]},cls="danger"))
+        body.append('</div></section>')
+        body.append(section_start('maintenance','Remote maintenance requests','⚙','purple')+'<p class="muted">Owner Tools runs permitted routine requests under a current customer grant. Other requests require individual approval. Customers can revoke the grant at any time. Requests expire 30 minutes after becoming available.</p>')
         if agent and not agent["revoked"] and r["consent"]:
-            body.append('<form method="post" action="/maintenance-request" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target (restart, service events or vendor update)</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact host revision (including activation and rollback) or approved package tag</span><input name="revision" maxlength="40"></label><label class="field"><span>Available at (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
+            body.append('<form method="post" action="/maintenance-request" class="filters maintenance-form">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target application or service</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact revision or package tag</span><input name="revision" maxlength="40"></label><label class="field"><span>Schedule for later (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
             history=maintenance_requests.history(db,agent["id"])
             latest_host=next((job["id"] for job in history if job["operation"].startswith("host-")),None)
             outstanding=any(job["state"] in ("pending","claimed") for job in history)
+            body.append('<div class="maintenance-history"><h3>Request history</h3>')
+            if not history:body.append('<p class="muted">No maintenance requests yet.</p>')
             for job in history:
-                body.append('<p>'+e(job["operation"]+' '+job["target"]+' · '+job["state"]+' · Available '+(job["available"] or job["created"]))+((' · '+e(json.loads(job["result"])["summary"])) if job["result"] else '')+'</p>')
+                state=job["state"]
+                state_tone="good" if state=="succeeded" else "danger" if state in ("failed","rejected") else "warning" if state in ("pending","unknown","expired") else "blue"
+                body.append('<article class="request-card"><div class="history"><strong>'+e(job["operation"].replace("-"," ").title())+'</strong>'+chip(state.title(),state_tone)+'</div><p>'+e(job["target"] or "No specific target")+'</p><p class="muted">Available '+e(job["available"] or job["created"])+'</p>'+('<p>'+e(json.loads(job["result"])["summary"])+'</p>' if job["result"] else ''))
                 if job["id"]==latest_host and not outstanding:
                     body.append(host_followup(job,r["id"],csrf))
                 if job["state"]=="pending":body.append('<form method="post" action="/maintenance-cancel">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><input type="hidden" name="request" value="{e(job["id"])}"><button class="secondary">Cancel request</button></form>')
-        else:body.append('<p>Customer support authorization and enrollment required.</p>')
-        body.append('</section><section><h2>Health & reporting</h2>'+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="secondary">Revoke reporting</button></div></form></section><section><h2>Customer details</h2><p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
-        body.append('<section><h2>Remove appliance</h2><p class="muted">Remove from active Fleet, revoke reporting and agent credentials, cancel planned updates. No files or services on the customer server are deleted. Historical records remain private.</p><form method="post" action="/remove-appliance">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Type REMOVE to confirm</span><input name="confirm" required pattern="REMOVE" autocomplete="off"></label><button class="secondary">Remove appliance</button></form></section>')
+                body.append("</article>")
+            body.append("</div>")
+        else:body.append('<p class="notice warning">Customer support authorization and enrollment required.</p>')
+        body.append('</section>'+section_start('health','Health & reporting','♥','good')+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="danger">Revoke reporting</button></div></form></section>'+section_start('customer','Customer details','▤','blue')+'<p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(service_chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
+        body.append(section_start('remove','Remove appliance','−','danger','danger-zone')+'<p class="muted">Remove from active Fleet, revoke reporting and agent credentials, cancel planned updates. No files or services on the customer server are deleted. Historical records remain private.</p><form method="post" action="/remove-appliance">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Type REMOVE to confirm</span><input name="confirm" required pattern="REMOVE" autocomplete="off"></label><button class="danger">Remove appliance</button></form></section>')
     elif view=="hardware":
         heading("FLEET / PROCUREMENT","Hardware sourcing","Search previous Jobbi hardware reports and request fresh supplier listings.")
+        body.append('<nav class="device-jump" aria-label="Hardware workflow"><a href="#match-quote"><span class="nav-icon" aria-hidden="true">1</span> Match quote</a><a href="#find-hardware"><span class="nav-icon" aria-hidden="true">2</span> Find hardware</a><a href="#saved-listings"><span class="nav-icon" aria-hidden="true">3</span> Saved listings</a><a href="#final-quote"><span class="nav-icon" aria-hidden="true">4</span> Final quote</a></nav>')
         body.append(hardware.render(db,csrf,params,params.get('_quote_match')))
     elif view=="discovery":
         heading("FLEET / DISCOVERY","Discover appliances","Find customer-approved SSH aliases using the Mac Mini host worker.",post(csrf,"/scan","Scan reachable appliances",cls="primary") if not latest or latest["state"] not in ("queued","running") else link("Refresh status","discovery"))
-        body.append('<section><h2>Enroll a customer appliance</h2><p>Generate a single-use invitation for an appliance on any network. The customer explicitly enables the outbound agent. No SSH or shared Tailscale account is required.</p>'+post(csrf,"/invite","Generate enrollment code",cls="primary")+'</section>')
+        body.append(section_start('enroll','Enroll a customer appliance','+','good')+'<p>Generate a single-use invitation for an appliance on any network. The customer explicitly enables the outbound agent. No SSH or shared Tailscale account is required.</p>'+post(csrf,"/invite","Generate enrollment code",cls="primary")+'</section>')
         if latest:body.append('<section><div class="section-head"><h2>Latest scan</h2>'+chip(latest["state"],"good" if latest["state"]=="completed" else "warning" if latest["state"]=="failed" else "neutral")+'</div><p>'+e(latest["detail"] or "Waiting for the host worker.")+'</p><p class="muted">'+e(latest["created"])+'</p></section>')
         body.append('<section><h2>Discovered drafts</h2><p class="muted">Only devices with a JobbiSoft release signature appear here. No customer information or authorization is assumed.</p>')
         if not drafts:empty("No unassigned appliances","Set up the host discovery worker and approved SSH aliases, then run a scan.",link("Discovery setup","settings"))
         else:
             body.append('<div class="cards">')
-            for d in drafts:body.append(f'<article class="appliance"><div class="card-head"><div class="device-icon">JS</div><div class="grow"><h3>{e(d["hostname"])}</h3><p>{e(d["alias"])}</p></div>{chip("Draft")}</div><p>Release: {e(d["release"][:12])}</p><div class="chips">{"".join(chip(x) for x in d["services"].split(", ") if x)}</div><p class="muted">Last discovered {e(d["seen"])}</p><div class="actions">{link("Complete customer record","add","primary",draft=d["alias"])}{post(csrf,"/agent-revoke","Revoke agent",{"agent":d["alias"][6:]}) if d["alias"].startswith("agent-") else post(csrf,"/dismiss","Dismiss",{"alias":d["alias"]})}</div></article>')
+            for d in drafts:body.append(f'<article class="appliance"><div class="card-head"><div class="device-icon" aria-hidden="true">▣</div><div class="grow"><h3>{e(d["hostname"])}</h3><p>{e(d["alias"])}</p></div>{chip("Draft")}</div><p>Release: {e(d["release"][:12])}</p><div class="chips">{"".join(service_chip(x) for x in d["services"].split(", ") if x)}</div><p class="muted">Last discovered {e(d["seen"])}</p><div class="actions">{link("Complete customer record","add","primary",draft=d["alias"])}{post(csrf,"/agent-revoke","Revoke agent",{"agent":d["alias"][6:]}) if d["alias"].startswith("agent-") else post(csrf,"/dismiss","Dismiss",{"alias":d["alias"]})}</div></article>')
             body.append('</div>')
         body.append('</section>')
     elif view=="rollouts":
         heading("FLEET / RELEASES","Rollouts","Plan individual or fleet-wide releases for authorized devices under active support.")
         target=params.get("id","")
         if target and not any(str(r["id"])==target and r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0 for r in rows):raise ValueError("Appliance is not eligible")
-        body.append('<section><h2>Plan an update</h2><p class="muted">Planning only. No update has been installed by this action.</p><form method="post" action="/queue" class="filters">'+form_token(csrf)+field("release","Approved release tag","","text",True)+'<label class="field"><span>Appliance scope</span><select name="target"><option value="">All eligible appliances</option>')
+        body.append(section_start('plan','Plan an update','↗','purple')+'<p class="muted">Planning only. No update has been installed by this action.</p><form method="post" action="/queue" class="filters">'+form_token(csrf)+field("release","Approved release tag","","text",True)+'<label class="field"><span>Appliance scope</span><select name="target"><option value="">All eligible appliances</option>')
         for r in rows:
             if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(f'<option value="{r["id"]}" {"selected" if str(r["id"])==target else ""}>{e(r["client"])}</option>')
         body.append('</select></label><button class="primary">Plan release</button></form></section><section><h2>Rollout history</h2>')

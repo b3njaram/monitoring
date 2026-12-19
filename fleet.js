@@ -53,3 +53,49 @@ if(finalQuote){
 }
 
 for(const icon of document.querySelectorAll('.markup-info-icon')){icon.addEventListener('click',()=>icon.focus());icon.addEventListener('keydown',event=>{if(event.key==='Escape')icon.blur()})}
+
+// Follow the system appearance by default, with an optional local override.
+const themeButton=document.getElementById('theme-toggle');
+if(themeButton){
+  const modes=['auto','light','dark'];
+  let mode='auto';
+  try{const saved=localStorage.getItem('jobbi-fleet-appearance');if(modes.includes(saved))mode=saved}catch{}
+  function applyTheme(){
+    if(mode==='auto')delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme=mode;
+    themeButton.textContent='Appearance: '+mode[0].toUpperCase()+mode.slice(1);
+    themeButton.setAttribute('aria-label','Change appearance, currently '+mode);
+  }
+  themeButton.addEventListener('click',()=>{
+    mode=modes[(modes.indexOf(mode)+1)%modes.length];
+    try{localStorage.setItem('jobbi-fleet-appearance',mode)}catch{}
+    applyTheme();
+  });
+  applyTheme();
+}
+
+// Keep the original request payload and server validation. Show exactly the
+// target type that the operation accepts; do not silently pick a service.
+for(const form of document.querySelectorAll('.maintenance-form')){
+  const operation=form.elements.operation,target=form.elements.target,revision=form.elements.revision;
+  const targetField=target.closest('.field'),revisionField=revision.closest('.field');
+  const placeholder=target.querySelector('option[value=""]');
+  function updateFields(){
+    const op=operation.value;
+    const group=op==='vendor-update'?'Application groups':(['restart','service-events'].includes(op)?'Services':'');
+    const requiresRevision=['host-verify','host-activate','host-prepare-rollback','package-update'].includes(op);
+    targetField.hidden=!group;target.disabled=!group;target.required=!!group;
+    placeholder.textContent=group?'Choose a target':'Not applicable';
+    for(const optgroup of target.querySelectorAll('optgroup')){
+      optgroup.hidden=optgroup.label!==group;optgroup.disabled=optgroup.hidden;
+    }
+    target.value='';
+    revisionField.hidden=!requiresRevision;revision.disabled=!requiresRevision;revision.required=requiresRevision;
+    revision.value='';
+    revision.placeholder=op==='package-update'?'jobbi-home-v1.0.0':'40-character commit SHA';
+    revision.pattern=op==='package-update'?'jobbi-home-v(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}':'[0-9a-f]{40}';
+    revisionField.querySelector('span').textContent=op==='package-update'?'Approved package tag':'Exact host revision (SHA)';
+  }
+  operation.addEventListener('change',updateFields);
+  updateFields();
+}

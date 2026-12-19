@@ -4,12 +4,18 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 out=Path("browser-results");out.mkdir(exist_ok=True)
 with sync_playwright() as p:
-    browser=p.chromium.launch()
+    browser=p.chromium.launch(**({"executable_path":os.environ["FLEET_BROWSER_CHROMIUM"]} if os.environ.get("FLEET_BROWSER_CHROMIUM") else {}))
     for width,height in [(1440,900),(390,844),(320,720)]:
         context=browser.new_context(viewport={"width":width,"height":height},http_credentials={"username":"admin","password":os.environ["FLEET_BROWSER_PASSWORD"]})
         page=context.new_page()
         page.goto("http://127.0.0.1:8795/")
         page.get_by_role("heading",name="Your fleet at a glance").wait_for()
+        assert page.locator(".metric .tile-icon").count()==4
+        for appearance in ("Light","Dark","Auto"):
+            page.locator("#theme-toggle").click()
+            assert appearance in page.locator("#theme-toggle").inner_text()
+        for name in ("Overview","Appliances","Discovery","Hardware","Rollouts","Settings"):
+            assert page.get_by_role("link",name=name,exact=True).first.is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overview overflow at {width}"
         page.screenshot(path=str(out/f"overview-{width}.png"),full_page=True)
         page.get_by_role("link",name="+ Add appliance").click()
@@ -26,14 +32,22 @@ with sync_playwright() as p:
         page.screenshot(path=str(out/f"editor-{width}.png"),full_page=True)
         page.get_by_role("button",name="Save appliance").click()
         page.get_by_role("heading",name=f"Fixture {width}").wait_for()
-        page.get_by_role("link",name="Open",exact=True).last.click()
+        page.locator(".appliance").filter(has=page.get_by_role("heading",name=f"Fixture {width}",exact=True)).get_by_role("link",name="Open",exact=True).click()
         page.get_by_role("heading",name="Remove appliance").wait_for()
+        assert page.locator(".device-jump a").count()==6
+        assert page.locator("#cross-network").is_visible()
+        page.get_by_role("link",name="Maintenance",exact=True).click()
+        assert page.evaluate("location.hash")=="#maintenance"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Device overflow at {width}"
+        page.screenshot(path=str(out/f"device-{width}.png"),full_page=True)
         page.locator('input[name="confirm"]').fill("REMOVE")
         page.get_by_role("button",name="Remove appliance",exact=True).click()
         page.get_by_role("heading",name="Appliances",exact=True).wait_for()
         assert page.get_by_role("heading",name=f"Fixture {width}").count()==0
         page.get_by_role("link",name="Hardware",exact=True).click()
         page.get_by_role("heading",name="Hardware sourcing").wait_for()
+        assert page.locator(".device-jump a").count()==4
+        assert page.locator("#final-quote").is_visible()
         q=dict(schema=1,region="US",apps=["music","movies","photos","files","passwords","tasks","dns","remote","monitor"],requestedTB=4,mirror=False,ramGB=16,ssdGB=256,customerHardware=False,supportMonths=6)
         raw=json.dumps(q,indent=2)
         field=page.locator("#quote-input");field.fill(raw)
@@ -86,5 +100,29 @@ with sync_playwright() as p:
         page.get_by_role("heading",name="Discover appliances").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Discovery overflow at {width}"
         page.screenshot(path=str(out/f"discovery-{width}.png"),full_page=True)
+        fixture_id=os.environ.get("FLEET_BROWSER_MAINTENANCE_ID")
+        if fixture_id:
+            page.goto("http://127.0.0.1:8795/?view=device&id="+fixture_id)
+            op=page.locator('.maintenance-form select[name="operation"]')
+            target=page.locator('.maintenance-form select[name="target"]')
+            revision=page.locator('.maintenance-form input[name="revision"]')
+            op.select_option("backup")
+            assert target.is_hidden() and revision.is_hidden()
+            op.select_option("restart")
+            assert target.is_visible() and revision.is_hidden()
+            assert target.locator('optgroup[label="Application groups"]').evaluate('el=>el.disabled')
+            target.select_option("backend")
+            op.select_option("vendor-update")
+            assert target.input_value()=="" and target.locator('optgroup[label="Services"]').evaluate('el=>el.disabled')
+            target.select_option("music")
+            op.select_option("package-update")
+            assert target.is_hidden() and revision.is_visible()
+            revision.fill("jobbi-home-v1.0.0")
+            assert revision.evaluate("el=>el.checkValidity()")
+            op.select_option("host-verify")
+            revision.fill("a"*40)
+            assert revision.evaluate("el=>el.checkValidity()")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Maintenance overflow at {width}"
+            page.screenshot(path=str(out/f"maintenance-{width}.png"),full_page=True)
         context.close()
     browser.close()

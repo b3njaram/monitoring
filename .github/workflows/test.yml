@@ -29,6 +29,8 @@ jobs:
           echo "FLEET_BROWSER_PASSWORD=$password" >> "$GITHUB_ENV"
       - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
+      - name: Seed enrolled UI fixture
+        run: echo "FLEET_BROWSER_MAINTENANCE_ID=$(JOBBI_FLEET_DATA=/tmp/jobbi-fleet-ci python browser_fixture.py)" >> "$GITHUB_ENV"
       - run: python browser_check.py
       - if: always()
         uses: actions/upload-artifact@v4
