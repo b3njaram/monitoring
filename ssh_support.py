@@ -21,6 +21,15 @@ def schema(db):
     db.execute('CREATE TABLE IF NOT EXISTS ssh_events (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL)')
 def event(db,agent,kind):
     db.execute('INSERT INTO ssh_events(agent,event,at) VALUES(?,?,?)',(agent,kind,enrollment.now().isoformat()))
+def release_removed_assignment(db,agent):
+    # This is only Fleet's local metadata. Relay keys/listeners are managed
+    # independently by the dedicated relay administrator and are not touched.
+    if not db.execute('SELECT 1 FROM fleet_agents f JOIN appliances a ON a.id=f.appliance WHERE f.id=? AND f.revoked=1 AND a.removed IS NOT NULL',(agent,)).fetchone():
+        raise ValueError('Cannot release an active appliance assignment')
+    for table in ('ssh_sessions','ssh_provisioned','ssh_quick'):
+        db.execute('DELETE FROM '+table+' WHERE agent=?',(agent,))
+    if db.execute('DELETE FROM ssh_assignments WHERE agent=?',(agent,)).rowcount:
+        event(db,agent,'removed_assignment_released')
 def eligible(db,agent):
     r=db.execute('SELECT f.*,a.consent,a.removed FROM fleet_agents f JOIN appliances a ON f.appliance=a.id WHERE f.id=?',(agent,)).fetchone()
     if not r or r['revoked'] or not r['consent'] or r['removed'] is not None or dt.datetime.fromisoformat(r['expires'])<=enrollment.now():raise ValueError('Appliance not authorized')
@@ -89,3 +98,4 @@ def command(db,agent):
     if transport()=='cloudflare':inner+=['-o','ProxyCommand=cloudflared access ssh --hostname '+host]
     proxy=shlex.join([*inner,'-W','%h:%p','-p',str(port),user+'@'+host])
     return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-o','ProxyCommand='+proxy,'-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])
+

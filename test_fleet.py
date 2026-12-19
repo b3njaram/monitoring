@@ -82,3 +82,63 @@ class RemovalTests(unittest.TestCase):
                 fleet.queue(db,"v2")
                 self.assertEqual(db.execute("SELECT count(*) FROM rollout").fetchone()[0],1)
                 with self.assertRaises(ValueError):fleet.device_health.issue(db,1)
+
+
+class SSHRemovalTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p=patch.object(fleet,'ROOT',Path(self.tmp.name));p.start();self.addCleanup(p.stop)
+        p=patch.dict(os.environ,{'JOBBI_SSH_RELAY_HOST':'relay.example.com','JOBBI_SSH_JUMP_USER':'tech','JOBBI_SSH_RELAY_PORT':'22'});p.start();self.addCleanup(p.stop)
+
+    def appliance(self,db,agent,port):
+        data={k:[v] for k,v in dict(client='Customer '+agent[:1],location='Test',sold=dt.date.today().isoformat(),support='6',warranty='12',host='jobbi-'+agent[:1],ssh_user='jobbi',ssh_port='22',consent='yes').items()}
+        values=fleet.parse_record(data)
+        rid=db.execute("INSERT INTO appliances(client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated) VALUES("+",".join("?" for _ in values)+")",values).lastrowid
+        now=fleet.enrollment.now()
+        db.execute("INSERT INTO fleet_agents(id,token_hash,expires,hostname,services,appliance) VALUES(?,?,?,?,?,?)",(agent,'hash',(now+dt.timedelta(days=1)).isoformat(),'fixture','',rid))
+        fleet.ssh_support.assign(db,rid,port,'support')
+        db.execute("INSERT INTO ssh_provisioned VALUES(?,?,?,?)",(agent,'jump','fixture','fixture'))
+        db.execute("INSERT INTO ssh_quick VALUES(?)",(agent,))
+        db.execute("INSERT INTO ssh_sessions VALUES(?,?,?)",(agent,(now+dt.timedelta(minutes=30)).isoformat(),now.isoformat()))
+        for key,state in [('p','pending'),('c','claimed'),('s','succeeded')]:
+            db.execute("INSERT INTO maintenance_requests(id,agent,operation,target,created,expires,state,updated) VALUES(?,?,?,?,?,?,?,?)",(agent+key,agent,'backup','',now.isoformat(),(now+dt.timedelta(minutes=30)).isoformat(),state,now.isoformat()))
+        return rid
+
+    def check_removed(self,db,agent):
+        for table in ('ssh_assignments','ssh_sessions','ssh_provisioned','ssh_quick'):
+            self.assertIsNone(db.execute('SELECT 1 FROM '+table+' WHERE agent=?',(agent,)).fetchone(),table)
+        self.assertEqual(db.execute('SELECT revoked FROM fleet_agents WHERE id=?',(agent,)).fetchone()[0],1)
+        self.assertEqual(db.execute("SELECT count(*) FROM ssh_events WHERE agent=? AND event='removed_assignment_released'",(agent,)).fetchone()[0],1)
+        states={r['id'][-1]:r['state'] for r in db.execute('SELECT id,state FROM maintenance_requests WHERE agent=?',(agent,))}
+        self.assertEqual(states,{'p':'cancelled','c':'unknown','s':'succeeded'})
+
+    def test_remove_releases_port_and_retains_history(self):
+        a,b='a'*32,'b'*32
+        with fleet.connect() as db:
+            rid=self.appliance(db,a,20000)
+            second=self.appliance(db,b,20001)
+            db.commit()
+            with self.assertRaises(ValueError):fleet.ssh_support.release_removed_assignment(db,b)
+            fleet.remove_appliance(db,rid,'REMOVE')
+            self.check_removed(db,a)
+            self.assertIsNotNone(db.execute('SELECT removed FROM appliances WHERE id=?',(rid,)).fetchone()[0])
+            self.assertEqual(db.execute('SELECT forward_port FROM ssh_assignments WHERE agent=?',(b,)).fetchone()[0],20001)
+            self.assertIsNotNone(db.execute('SELECT 1 FROM ssh_sessions WHERE agent=?',(b,)).fetchone())
+            # New agent can use the released Fleet reservation.
+            self.appliance(db,'d'*32,20000)
+
+    def test_connect_repairs_old_tombstones_only_once(self):
+        a,b,c='a'*32,'b'*32,'c'*32
+        with fleet.connect() as db:
+            rid=self.appliance(db,a,20000)
+            self.appliance(db,b,20001)
+            self.appliance(db,c,20002)
+            db.execute('UPDATE fleet_agents SET revoked=1 WHERE id IN (?,?)',(a,c))
+            db.execute('UPDATE appliances SET removed=?,consent=0 WHERE id=?',(fleet.discovery.now(),rid))
+        for _ in range(2):
+            with fleet.connect() as db:
+                self.check_removed(db,a)
+                self.assertEqual({r[0] for r in db.execute('SELECT agent FROM ssh_assignments')},{b,c})
+                self.assertEqual({r[0] for r in db.execute('SELECT agent FROM ssh_quick')},{b,c})

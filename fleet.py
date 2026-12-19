@@ -44,6 +44,7 @@ def connect():
     hardware.schema(db)
     if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
         db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
+    cleanup_removed_appliances(db)
     db.commit()
     return db
 def add_months(day,n):
@@ -115,6 +116,25 @@ def request_rollouts(db, plan_ids, scheduled, operation):
         db.execute("RELEASE verify_rollouts")
 
 
+def cleanup_removed_appliances(db):
+    # Repair legacy tombstones as well as new removals. Only irrevocably
+    # removed, revoked devices are eligible; retain their audit records.
+    agents=db.execute("""SELECT f.id FROM fleet_agents f JOIN appliances a ON a.id=f.appliance
+        WHERE f.revoked=1 AND a.removed IS NOT NULL AND (
+          EXISTS (SELECT 1 FROM ssh_assignments s WHERE s.agent=f.id) OR
+          EXISTS (SELECT 1 FROM ssh_sessions s WHERE s.agent=f.id) OR
+          EXISTS (SELECT 1 FROM ssh_provisioned s WHERE s.agent=f.id) OR
+          EXISTS (SELECT 1 FROM ssh_quick s WHERE s.agent=f.id) OR
+          EXISTS (SELECT 1 FROM maintenance_requests m WHERE m.agent=f.id AND m.state IN ('pending','claimed'))
+        )""").fetchall()
+    for row in agents:
+        agent=row['id']
+        ssh_support.release_removed_assignment(db,agent)
+        now=enrollment.now().isoformat()
+        db.execute("UPDATE maintenance_requests SET state='cancelled',updated=? WHERE agent=? AND state='pending'",(now,agent))
+        # A claimed operation may already have executed. Do not say it was cancelled.
+        db.execute("UPDATE maintenance_requests SET state='unknown',updated=? WHERE agent=? AND state='claimed'",(now,agent))
+
 def remove_appliance(db,rid,confirmed):
     if confirmed!='REMOVE':raise ValueError("Explicit removal confirmation required")
     db.execute("BEGIN IMMEDIATE")
@@ -127,6 +147,7 @@ def remove_appliance(db,rid,confirmed):
     db.execute("UPDATE rollout SET status='cancelled' WHERE appliance=? AND status='planned'",(rid,))
     db.execute("UPDATE discovered SET state='dismissed' WHERE appliance=? OR (alias=? AND ?<>'')",(rid,row['host'],row['host']))
     db.execute("UPDATE appliances SET removed=?,consent=0 WHERE id=?",(discovery.now(),rid))
+    cleanup_removed_appliances(db)
 def esc(x):return html.escape(str(x),quote=True)
 def field(k,label,v="",kind="text"):
     return f'<label>{esc(label)}<input name="{k}" type="{kind}" value="{esc(v)}"></label>'
@@ -221,6 +242,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     rid=int(f.get("id",[""])[0]);ssh_support.import_assignment(db,rid,json.loads(f.get("assignment",[""])[0]))
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
                 elif self.path=="/ssh-assignment":
+                    db.execute("BEGIN IMMEDIATE")
                     rid=int(f.get("id",[""])[0]);ssh_support.assign(db,rid,int(f.get("port",[""])[0]),f.get("user",[""])[0])
                     db.commit();self.send(303,headers=[("Location","/?view=device&id="+str(rid))]);return
                 elif self.path=="/remove-appliance":
@@ -300,3 +322,4 @@ def main():
     if bind not in ("127.0.0.1","0.0.0.0"):raise SystemExit("Invalid bind address")
     http.server.ThreadingHTTPServer((bind,PORT),Handler).serve_forever()
 if __name__=="__main__":main()
+
