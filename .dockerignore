@@ -13,3 +13,5 @@
 !maintenance_requests.py
 !provision_relay.py
 !fleet_ssh_cli.py
+!guided_ssh.py
+!guided_ssh_cli.py
