@@ -104,15 +104,26 @@ def ask_test(db,rid):
     a=db.execute('SELECT id FROM fleet_agents WHERE appliance=?',(rid,)).fetchone()
     if not a:raise ValueError('Enroll first')
     agent=a['id'];r=row(db,agent)
-    if not r or r['phase']!='configured' or not r['local_key'] or not ssh_support.active(db,agent):raise ValueError('Owner must start a temporary session first; existing manual keys require their original workstation')
+    if not r or r['phase']!='configured' or not r['local_key'] or not ssh_support.active(db,agent) or ssh_support.active(db,agent)['mode']!='temporary':raise ValueError('Owner must start a temporary session first; existing manual keys require their original workstation')
     touch(db,agent,test='pending')
 
 def next_test(db):
     for r in db.execute("SELECT * FROM guided_ssh WHERE test='pending' AND phase='configured'").fetchall():
-        if not ssh_support.active(db,r['agent']):
+        if not ssh_support.active(db,r['agent']) or ssh_support.active(db,r['agent'])['mode']!='temporary':
             touch(db,r['agent'],test='Owner session is not active; start it in Owner Tools.')
             continue
         # Consume before running. Worker interruption is not automatic permission to reconnect.
         touch(db,r['agent'],test='Test requested; if interrupted, click Test again.')
         return {'agent':r['agent'],'assignment':json.loads(r['assignment'])}
     return None
+
+def admin_connection(db,agent,record=True):
+    """Allow only local CLI access to a currently owner-authorized admin relay."""
+    r=row(db,agent);active=ssh_support.active(db,agent)
+    if not r or r['phase']!='configured' or not r['local_key'] or not active or active['mode']!='admin':
+        raise ValueError('Administrator access not reported; ask owner to enable it once in Owner Tools')
+    assignment=json.loads(r['assignment'])
+    if assignment['forward_port']!=active['forward_port'] or assignment['support_user']!=active['support_user']:
+        raise ValueError('Current assignment differs')
+    if record:ssh_support.event(db,agent,'admin_connection_requested')
+    return assignment

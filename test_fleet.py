@@ -101,7 +101,7 @@ class SSHRemovalTests(unittest.TestCase):
         fleet.ssh_support.assign(db,rid,port,'support')
         db.execute("INSERT INTO ssh_provisioned VALUES(?,?,?,?)",(agent,'jump','fixture','fixture'))
         db.execute("INSERT INTO ssh_quick VALUES(?)",(agent,))
-        db.execute("INSERT INTO ssh_sessions VALUES(?,?,?)",(agent,(now+dt.timedelta(minutes=30)).isoformat(),now.isoformat()))
+        db.execute("INSERT INTO ssh_sessions(agent,expires,received) VALUES(?,?,?)",(agent,(now+dt.timedelta(minutes=30)).isoformat(),now.isoformat()))
         for key,state in [('p','pending'),('c','claimed'),('s','succeeded')]:
             db.execute("INSERT INTO maintenance_requests(id,agent,operation,target,created,expires,state,updated) VALUES(?,?,?,?,?,?,?,?)",(agent+key,agent,'backup','',now.isoformat(),(now+dt.timedelta(minutes=30)).isoformat(),state,now.isoformat()))
         return rid
@@ -142,3 +142,4 @@ class SSHRemovalTests(unittest.TestCase):
                 self.check_removed(db,a)
                 self.assertEqual({r[0] for r in db.execute('SELECT agent FROM ssh_assignments')},{b,c})
                 self.assertEqual({r[0] for r in db.execute('SELECT agent FROM ssh_quick')},{b,c})
+

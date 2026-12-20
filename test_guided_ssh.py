@@ -61,6 +61,41 @@ class GuidedTests(unittest.TestCase):
             db.commit();fleet.remove_appliance(db,mine,'REMOVE')
             self.assertTrue(g.removed(db,self.agent))
             self.assertEqual(db.execute('SELECT agent FROM ssh_assignments WHERE forward_port=20001').fetchone()[0],'c'*32)
+    def test_admin_access_only_after_standing_report_and_revocation(self):
+        from unittest.mock import patch
+        with fleet.connect() as db:
+            rid=self.enroll(db,self.agent,self.token)
+            g.queue(db,rid);req=self.owner(db,'status')['request']
+            self.owner(db,'prepare',request=req,prepared=self.prepared(self.agent))
+            d=self.assignment(self.agent)
+            g.complete(db,self.agent,req,d,True)
+            self.owner(db,'configured',request=req)
+            with self.assertRaises(ValueError):g.admin_connection(db,self.agent)
+            data={'id':self.agent,'state':'active','relay':'relay.example.com','relay_port':2222,'forward_port':20000,'support_user':'jobbi-support','expires':(fleet.enrollment.now()+dt.timedelta(minutes=8)).isoformat()}
+            fleet.ssh_support.accept(db,self.token,data)
+            with self.assertRaises(ValueError):g.admin_connection(db,self.agent)
+            fleet.ssh_support.accept(db,self.token,{**data,'mode':'admin'})
+            self.assertEqual(g.admin_connection(db,self.agent),d)
+            self.assertEqual(g.admin_connection(db,self.agent,record=False),d)
+            self.assertEqual(db.execute("SELECT count(*) FROM ssh_events WHERE event='admin_connection_requested'").fetchone()[0],1)
+            with self.assertRaises(ValueError):g.ask_test(db,rid)
+            fleet.enrollment.revoke(db,self.agent)
+            with self.assertRaises(ValueError):g.admin_connection(db,self.agent)
+
+    def test_admin_cli_pins_host_and_requests_root_only_after_check(self):
+        from types import SimpleNamespace
+        d=self.assignment(self.agent)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(relay,'ROOT',Path(tmp)),patch.object(worker.sys.stdin,'isatty',return_value=True),patch.object(worker.sys.stdout,'isatty',return_value=True),patch.object(worker,'call',side_effect=[d,d,True]) as call,patch.object(relay,'read_json',return_value=d),patch.object(worker,'technician',return_value=(Path(tmp)/'key',pub(4))),patch.object(worker.subprocess,'run',return_value=SimpleNamespace(returncode=0)) as run:
+            private=Path(tmp)/'guided-technicians'/self.agent/'id_ed25519'
+            private.parent.mkdir(parents=True);private.touch()
+            self.assertEqual(worker.connect_admin('fleet',self.agent),0)
+            args=run.call_args.args[0]
+            self.assertIn('StrictHostKeyChecking=yes',args)
+            self.assertIn('HostKeyAlias=jobbi-support-'+self.agent,args)
+            self.assertEqual(args[-1],'sudo -n -i')
+            self.assertEqual(call.call_args.args[1],'admin-exit')
+            self.assertEqual(call.call_args.args[2]['result'],'completed')
+
     def test_denial_never_provisions_or_tests(self):
         with fleet.connect() as db:
             rid=self.enroll(db,self.agent,self.token)

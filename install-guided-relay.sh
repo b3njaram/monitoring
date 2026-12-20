@@ -31,6 +31,14 @@ OnUnitInactiveSec=15s
 [Install]
 WantedBy=timers.target
 EOF
+sudo tee /usr/local/bin/jobbi-connect >/dev/null <<EOF
+#!/bin/bash
+set -euo pipefail
+[[ \$# = 1 ]] || { echo 'Usage: sudo jobbi-connect APPLIANCE_AGENT_ID' >&2; exit 2; }
+exec /usr/bin/python3 /usr/local/lib/jobbi-guided-relay/guided_relay_worker.py --container $name --connect "\$1"
+EOF
+sudo chown root:root /usr/local/bin/jobbi-connect
+sudo chmod 0755 /usr/local/bin/jobbi-connect
 sudo systemctl daemon-reload
 sudo systemctl enable --now jobbi-guided-relay.timer
 echo 'Guided relay worker installed. Open Fleet to request setup.'

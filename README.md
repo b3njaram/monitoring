@@ -202,7 +202,7 @@ customer tunnels. Re-run the installer after updating worker code.
 
 Open an enrolled appliance in Fleet and select **Set up SSH support**. In Owner
 Tools, check guided setup, approve sending public keys, then check again and
-compare the relay and fingerprints with Fleet before approving configuration.
+approve the authenticated assignment before enabling access.
 Start a temporary diagnostic session separately in Owner Tools. Fleet's explicit
 test button checks that session using the locally generated technician key.
 Existing manually provisioned assignments retain their keys; if the private
@@ -211,3 +211,19 @@ technician key is on another workstation, Fleet cannot test with it.
 Retry an interrupted setup from the same appliance. Removed and revoked
 appliances' relay assignments are retired only after their dedicated listener
 is gone; revoked but nonremoved appliances retain their reservation.
+
+### Unattended administrator maintenance
+Guided setup trusts the authenticated Fleet enrollment HTTPS channel for initial
+assignment, checks the appliance public keys, and uses strict SSH host-key
+checking at connection time. Customers do not compare fingerprints manually.
+After configuration, the owner can explicitly **Allow remote administrator
+access** in Owner Tools once. This permits root access until revoked; the
+appliance reports its current authorization and tunnel availability periodically.
+The enrollment must remain valid. For a Mac-mini-managed key, Fleet exposes
+`sudo jobbi-connect AGENT_ID` when the owner-authorized admin heartbeat is
+current. Run on the relay host (or SSH into that host first). No private keys
+are exported or browser shell provided. The command pins the appliance host
+key, checks the current assignment, and opens `sudo -n -i` on the appliance.
+Connection attempts and command exit status are listed in Fleet; these are not
+a complete audit of remote commands or all SSH clients. Existing manual keys
+stay on their original technician workstation. Owners can revoke at any time.

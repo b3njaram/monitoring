@@ -163,7 +163,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         s,se,_=term(remaining,r,"support");w,we,_=term(remaining,r,"warranty")
         body.append('<div class="metrics">'+metric("Free support",s,se,"✓","good" if remaining(r["sold"],r["support"])[1]>=0 else "warning")+metric("Warranty",w,we,"◇","blue" if remaining(r["sold"],r["warranty"])[1]>=0 else "warning")+metric("Health",label,(data or {}).get("at","No report"),"♥","good" if tone=="good" else "warning" if tone=="warning" else "blue")+metric("Release",(data or {}).get("release",r["release"])[:12] or "Unknown","","↗","purple")+'</div>')
         body.append(device_navigation())
-        body.append(section_start('cross-network','Cross-network SSH support','↗','good')+'<p class="muted">Set up connectivity first, then ask the owner to approve a temporary diagnostic session. No standing access or session is granted by setup.</p>')
+        body.append(section_start('cross-network','Cross-network SSH support','↗','good')+'<p class="muted">Set up once. With the owner’s remote administrator authorization, connect whenever maintenance is needed. Temporary diagnostics remain optional.</p>')
         agent=agents.get(r["id"]);cfg=ssh_support.settings()
         if not cfg:body.append('<p class="notice warning"><strong>Relay not configured.</strong> Configure the SSH relay on Fleet first.</p>')
         elif not agent or agent["revoked"] or not r["consent"]:body.append('<p class="notice warning"><strong>Action required:</strong> enroll the appliance and authorize customer support.</p>'+link("Open discovery","discovery")+link("Edit appliance","edit",id=r["id"]))
@@ -179,9 +179,10 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                 'none':'Request setup, then ask the owner to open Owner Tools → SSH support → Guided setup.',
                 'requested':'Waiting for owner: Check guided setup, then approve sending public keys.',
                 'prepared':'Mac mini relay is preparing the assignment. Refresh after the worker runs. If this remains for more than a minute, check the guided relay worker.',
-                'assigned':'Owner: check guided setup again, review the relay and public fingerprints, then approve configuration.',
-                'configured':'Configuration complete. Owner must separately approve and start a temporary session before testing.',
+                'assigned':'Owner: check guided setup again and approve configuration. Keys are checked automatically.',
+                'configured':'Configuration complete. Ask the owner to allow remote administrator access once for unattended maintenance.',
                 'denied':'Owner declined setup. Nothing was opened. Only request again with the owner’s permission.'}
+            if current and current['mode']=='admin':instructions['configured']='Ready for remote administrator maintenance.'
             body.append('<div class="ssh-quick"><h3>Guided SSH setup</h3>'+chip(phase.replace('_',' ').title(),'good' if phase=='configured' else 'warning')+'<p>'+e(instructions[phase])+'</p>')
             if params.get('_guided_error'):body.append('<p class="notice warning">'+e(params['_guided_error'])+'</p>')
             if job and job['assignment']:
@@ -191,16 +192,21 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                 for keyname in ('relay_host_key','appliance_host_key','technician_key'):
                     raw=base64.b64decode(d[keyname].split()[1])
                     fingerprints.append(keyname+': SHA256:'+base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip('='))
-                body.append('<details><summary>Compare owner fingerprints</summary><p>'+e(d['relay'])+' · port '+e(d['forward_port'])+'</p><pre>'+e('\n'.join(fingerprints))+'</pre></details>')
+                body.append('<details><summary>Technical key details (optional)</summary><p>'+e(d['relay'])+' · port '+e(d['forward_port'])+'</p><pre>'+e('\n'.join(fingerprints))+'</pre></details>')
             if job and job['message']:body.append('<p class="notice warning">'+e(job['message'])+'</p>')
             if phase in ('none','denied','prepared'):
                 body.append(post(csrf,'/guided-ssh-setup','Retry relay setup' if phase=='prepared' else 'Set up SSH support',{'id':r['id']},cls='primary'))
             body.append(link('Refresh setup status','device',id=r['id']))
-            if phase=='configured' and job['local_key'] and current:
-                body.append('<p class="notice good">Owner session reported; reachability not yet verified.</p>')
+            if current and current['mode']=='admin':
+                body.append('<p class="notice good"><strong>Remote administrator access authorized.</strong> No new owner approval needed. Reachability is checked on connection.</p>')
+                if phase=='configured' and job['local_key']:
+                    connect='sudo jobbi-connect '+agent['id']
+                    body.append('<p class="muted">On your Mac mini terminal:</p><code id="admin-connect">'+e(connect)+'</code><button type="button" class="primary copy-command" data-copy="admin-connect">Copy administrator SSH command</button>')
+            elif phase=='configured' and job['local_key'] and current:
+                body.append('<p class="notice good">Temporary diagnostic access reported; reachability not yet verified.</p>')
                 body.append(post(csrf,'/guided-ssh-test','Test diagnostic connection',{'id':r['id']},cls='primary'))
             if phase=='configured' and not job['local_key']:
-                body.append('<p class="muted">Existing technician key stays on its original workstation; the Mac mini cannot test it.</p>')
+                body.append('<p class="muted">Existing technician key stays on its original workstation. Use the SSH command below with that key.</p>')
             if job and job['test']:body.append('<p role="status">'+e(job['test'])+'</p>')
             body.append('</div>')
             if not job and quick:body.append('<p class="chip">Existing relay assignment registered</p>')
@@ -208,12 +214,20 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             if known:body.append('<details><summary>Verified public host keys</summary><pre>'+e(known)+'</pre></details>')
             if not current:body.append('<details><summary>Advanced: manual provisioning</summary><form method="post" action="/ssh-import" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Public assignment JSON from dedicated relay</span><textarea name="assignment" required maxlength="4096"></textarea></label><button class="primary">Import provisioned assignment</button></form></details>')
             if current and cmd and quick and not (job and job['local_key']):
-                quick_cmd='ssh -F ~/.ssh/jobbi-support/'+agent['id']+'/config jobbi-'+agent['id']
+                quick_cmd='ssh '+('-t ' if current['mode']=='admin' else '')+'-F ~/.ssh/jobbi-support/'+agent['id']+'/config jobbi-'+agent['id']+(' sudo -n -i' if current['mode']=='admin' else '')
                 body.append('<p class="muted">On the workstation used for quick setup:</p><code id="quick-ssh-connect">'+e(quick_cmd)+'</code><button type="button" class="primary copy-command" data-copy="quick-ssh-connect">Copy quick SSH command</button>')
-            if current and cmd and not (job and job['local_key']):body.append('<p class="notice good"><strong>Access authorized.</strong> Customer access lease reported until '+e(current["expires"])+'. Reachability is not yet verified.</p><code id="reverse-ssh-command">'+e(cmd)+'</code><button type="button" class="secondary copy-command" data-copy="reverse-ssh-command">Copy relay SSH command</button>')
-            elif not current:body.append('<p class="notice warning"><strong>No active access report.</strong> After setup, enable SSH support in Owner Tools.</p><details><summary>Advanced: manual listener assignment</summary><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form></details>')
+            if current and cmd and not (job and job['local_key']):
+                if current['mode']=='admin':cmd=cmd.replace('ssh ','ssh -t ',1)+' sudo -n -i'
+                body.append('<p class="notice good"><strong>Access authorized.</strong> Latest access heartbeat valid until '+e(current["expires"])+'. Reachability is not yet verified.</p><code id="reverse-ssh-command">'+e(cmd)+'</code><button type="button" class="secondary copy-command" data-copy="reverse-ssh-command">Copy relay SSH command</button>')
+            elif not current:body.append('<p class="notice warning"><strong>No active access report.</strong> If already authorized, check appliance connectivity; otherwise ask the owner to allow remote administrator access once.</p><details><summary>Advanced: manual listener assignment</summary><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form></details>')
+        if agent:
+            events=db.execute('SELECT event,at FROM ssh_events WHERE agent=? ORDER BY id DESC LIMIT 12',(agent['id'],)).fetchall()
+            body.append('<details><summary>Recent SSH access activity</summary>')
+            if not events:body.append('<p class="muted">No activity recorded yet.</p>')
+            for event in events:body.append('<p><strong>'+e(event['event'].replace('_',' ').capitalize())+'</strong> · '+e(event['at'])+'</p>')
+            body.append('<p class="muted">Connection requests and exit status from the Mac mini helper, and appliance access reports. Not a transcript of commands or proof of all direct SSH logins.</p></details>')
         if cfg and agent and not agent['revoked'] and r['consent'] and ssh_support.active(db,agent['id']) and ssh_support.known_hosts(db,agent['id']) and ssh_support.transport()=='cloudflare':
-            body.append('<h3>Signed host updates</h3><p>On the technician workstation, open Fleet’s signed host update dialog with the verified assignment for this appliance.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button>')
+            body.append('<details><summary>Advanced: signed host updates</summary><p>On the technician workstation, open Fleet’s signed host update dialog with the verified assignment for this appliance.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button></details>')
         body.append('</section>')
         body.append(section_start('remote-support','Direct SSH support','⌘','blue')+'<p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions">')
         if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Host-only bounded worker: public assignment exchange and explicit diagnostic tests."""
-import argparse,json,os,re,stat,subprocess,tempfile
+import argparse,json,os,re,stat,subprocess,tempfile,sys
 from pathlib import Path
 import provision_relay as relay
 
@@ -57,6 +57,35 @@ def test_connection(job):
             return 'Temporary diagnostic connection verified from relay.'
         return 'Test failed: confirm owner temporary session and Cloudflare connectivity.'
 
+def connect_admin(container,agent):
+    if not relay.ID.fullmatch(agent):raise ValueError('Invalid appliance identity')
+    if not sys.stdin.isatty() or not sys.stdout.isatty():raise ValueError('Run from a trusted interactive Mac mini terminal')
+    assignment=call(container,'admin-connect',{'agent':agent})
+    result='failed'
+    try:
+        saved=relay.read_json(relay.ROOT/'assignments'/agent,True)
+        if saved!=assignment or saved['agent']!=agent:raise ValueError('Relay assignment differs')
+        if not (relay.ROOT/'guided-technicians'/agent/'id_ed25519').is_file():raise ValueError('Original technician identity required')
+        private,public=technician(agent)
+        if public!=relay.key(saved['technician_key']):raise ValueError('Technician identity differs')
+        alias='jobbi-support-'+agent
+        with tempfile.TemporaryDirectory(prefix='jobbi-ssh-admin-') as tmp:
+            known=Path(tmp)/'known_hosts';known.write_text(alias+' '+relay.key(saved['appliance_host_key'])+'\n')
+            args=['/usr/bin/ssh','-F','/dev/null','-tt','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
+                  '-o','StrictHostKeyChecking=yes','-o','UpdateHostKeys=no','-o','GlobalKnownHostsFile=/dev/null',
+                  '-o','UserKnownHostsFile='+str(known),'-o','HostKeyAlias='+alias,'-o','ForwardAgent=no',
+                  '-o','ForwardX11=no','-o','ClearAllForwardings=yes','-o','ConnectTimeout=10','-i',str(private),
+                  '-p',str(saved['forward_port']),'jobbi-support@127.0.0.1','sudo -n -i']
+            # This path is local-terminal only, never a Fleet web shell.
+            # Recheck authorization immediately before connecting.
+            if call(container,'admin-check',{'agent':agent})!=assignment:raise ValueError('Assignment changed')
+            code=subprocess.run(args).returncode
+            if code==0:result='completed'
+            return code
+    finally:
+        try:call(container,'admin-exit',{'agent':agent,'result':result})
+        except (OSError,ValueError,subprocess.SubprocessError):print('Fleet exit event unavailable; consult appliance SSH logs.',file=sys.stderr)
+
 def cycle(container):
     # Only explicitly removed, revoked Fleet identities may be retired.
     # Never treat an unknown or offline agent as removed.
@@ -80,7 +109,10 @@ def cycle(container):
         call(container,'test-result',{'agent':job['agent'],'result':result})
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--container',required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--container',required=True);p.add_argument('--connect');a=p.parse_args()
     if os.geteuid()!=0:p.error('Run only as dedicated relay administrator')
     os.umask(0o077)
+    if a.connect:
+        try:sys.exit(connect_admin(a.container,a.connect))
+        except (OSError,ValueError,subprocess.SubprocessError) as e:sys.exit(str(e))
     cycle(a.container)

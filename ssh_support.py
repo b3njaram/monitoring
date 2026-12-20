@@ -1,5 +1,5 @@
 """Support metadata only. Fleet never starts a tunnel or runs a shell."""
-import datetime as dt, hmac, os, re, shlex
+import datetime as dt, hmac, os, re, shlex, sqlite3
 import enrollment
 from provision_relay import key
 def transport():
@@ -16,6 +16,10 @@ def settings():
 def schema(db):
     db.execute('CREATE TABLE IF NOT EXISTS ssh_assignments (agent TEXT PRIMARY KEY, forward_port INTEGER UNIQUE NOT NULL, support_user TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_sessions (agent TEXT PRIMARY KEY, expires TEXT NOT NULL, received TEXT NOT NULL)')
+    if 'mode' not in {r[1] for r in db.execute('PRAGMA table_info(ssh_sessions)')}:
+        try:db.execute("ALTER TABLE ssh_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'temporary'")
+        except sqlite3.OperationalError:
+            if 'mode' not in {r[1] for r in db.execute('PRAGMA table_info(ssh_sessions)')}:raise
     db.execute('CREATE TABLE IF NOT EXISTS ssh_provisioned (agent TEXT PRIMARY KEY, jump_user TEXT NOT NULL, relay_host_key TEXT NOT NULL, appliance_host_key TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_quick (agent TEXT PRIMARY KEY)')
     db.execute('CREATE TABLE IF NOT EXISTS ssh_events (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL)')
@@ -68,15 +72,18 @@ def accept(db,t,data):
     if not row or not hmac.compare_digest(row['token_hash'],enrollment.digest(t)):raise ValueError('Not authorized')
     if data=={'id':agent,'state':'closed'}:
         db.execute('DELETE FROM ssh_sessions WHERE agent=?',(agent,));event(db,agent,'customer_closed');return
-    if set(data)!={'id','state','relay','relay_port','forward_port','support_user','expires'} or data['state']!='active':raise ValueError('Invalid support report')
+    required={'id','state','relay','relay_port','forward_port','support_user','expires'}
+    mode=data.get('mode','temporary')
+    if set(data) not in (required,required|{'mode'}) or data['state']!='active' or mode not in ('temporary','admin'):raise ValueError('Invalid support report')
     eligible(db,agent);cfg=settings()
     a=db.execute('SELECT * FROM ssh_assignments WHERE agent=?',(agent,)).fetchone()
     if not cfg or not a or data['relay']!=cfg[0] or type(data['relay_port']) is not int or data['relay_port']!=cfg[2] or type(data['forward_port']) is not int or data['forward_port']!=a['forward_port'] or data['support_user']!=a['support_user']:raise ValueError('Relay assignment mismatch')
     exp=dt.datetime.fromisoformat(data['expires']);now=enrollment.now()
     if exp.tzinfo is None or not now<exp<=now+dt.timedelta(minutes=61):raise ValueError('Invalid session expiration')
+    if mode=='admin' and (transport()!='cloudflare' or a['support_user']!='jobbi-support' or not db.execute('SELECT 1 FROM ssh_provisioned WHERE agent=?',(agent,)).fetchone() or exp>now+dt.timedelta(minutes=9)):raise ValueError('Invalid administrator presence report')
     previous=active(db,agent)
-    db.execute('INSERT INTO ssh_sessions(agent,expires,received) VALUES(?,?,?) ON CONFLICT(agent) DO UPDATE SET expires=excluded.expires,received=excluded.received',(agent,exp.isoformat(),now.isoformat()))
-    if not previous:event(db,agent,'customer_session_reported')
+    db.execute('INSERT INTO ssh_sessions(agent,expires,received,mode) VALUES(?,?,?,?) ON CONFLICT(agent) DO UPDATE SET expires=excluded.expires,received=excluded.received,mode=excluded.mode',(agent,exp.isoformat(),now.isoformat(),mode))
+    if not previous or previous['mode']!=mode:event(db,agent,'admin_access_reported' if mode=='admin' else 'customer_session_reported')
 def active(db,agent):
     try:eligible(db,agent)
     except ValueError:return None
@@ -98,4 +105,5 @@ def command(db,agent):
     if transport()=='cloudflare':inner+=['-o','ProxyCommand=cloudflared access ssh --hostname '+host]
     proxy=shlex.join([*inner,'-W','%h:%p','-p',str(port),user+'@'+host])
     return shlex.join(['ssh','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=jobbi-support-'+agent,'-o','ForwardAgent=no','-o','ProxyCommand='+proxy,'-p',str(r['forward_port']),r['support_user']+'@127.0.0.1'])
+
 

@@ -1,6 +1,6 @@
 """Fixed local worker interface, not a public HTTP endpoint."""
 import json, sys
-import fleet, guided_ssh as g, enrollment
+import fleet, guided_ssh as g, enrollment, ssh_support
 
 def run(command,d):
     with fleet.connect() as db:
@@ -9,6 +9,10 @@ def run(command,d):
         if command=='next-test' and not d:return g.next_test(db)
         agent=d.get('agent')
         if not enrollment.ident(agent):raise ValueError('Invalid agent')
+        if command in ('admin-connect','admin-check') and set(d)=={'agent'}:return g.admin_connection(db,agent,record=command=='admin-connect')
+        if command=='admin-exit' and set(d)=={'agent','result'} and d['result'] in ('completed','failed'):
+            if not g.row(db,agent) and not g.removed(db,agent):raise ValueError('Unknown assignment')
+            ssh_support.event(db,agent,'admin_connection_'+d['result']);return True
         if command=='removed' and set(d)=={'agent'}:return g.removed(db,agent)
         if command=='revoked' and set(d)=={'agent'}:return g.revoked(db,agent)
         if command=='complete' and set(d)=={'agent','request','assignment','local_key'}:
