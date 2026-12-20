@@ -71,6 +71,11 @@ class GuidedTests(unittest.TestCase):
             g.complete(db,self.agent,req,d,True)
             self.owner(db,'configured',request=req)
             with self.assertRaises(ValueError):g.admin_connection(db,self.agent)
+            page=fleet.page(db,'device',{'id':str(rid)})
+            self.assertIn('No active relay connection reported',page)
+            self.assertIn('Do not revoke access or repeat setup',page)
+            self.assertNotIn('sudo jobbi-connect '+self.agent,page)
+            self.assertIn('Direct LAN SSH (optional)',page)
             data={'id':self.agent,'state':'active','relay':'relay.example.com','relay_port':2222,'forward_port':20000,'support_user':'jobbi-support','expires':(fleet.enrollment.now()+dt.timedelta(minutes=8)).isoformat()}
             fleet.ssh_support.accept(db,self.token,data)
             with self.assertRaises(ValueError):g.admin_connection(db,self.agent)

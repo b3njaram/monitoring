@@ -203,3 +203,10 @@ main details[open]>summary{border-bottom:1px solid var(--line)}
 .service-icon.purple{background:var(--purple-bg);color:var(--purple)}
 .service-icon.blue{background:var(--blue-bg);color:var(--blue)}
 .service-picker label input{margin-left:auto}
+
+/* Keep offline recovery distinct from incomplete provisioning or LAN SSH. */
+.ssh-recovery{min-width:0;overflow-wrap:anywhere}
+.ssh-recovery ol{padding-inline-start:1.5em;margin:10px 0;display:grid;gap:6px}
+.ssh-recovery p{margin:10px 0 0}
+#cross-network,#remote-support,#cross-network details,#remote-support details{min-width:0;max-width:100%}
+#cross-network code,#cross-network pre,#remote-support code,#remote-support pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%;min-width:0}

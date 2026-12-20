@@ -180,10 +180,11 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                 'requested':'Waiting for owner: Check guided setup, then approve sending public keys.',
                 'prepared':'Mac mini relay is preparing the assignment. Refresh after the worker runs. If this remains for more than a minute, check the guided relay worker.',
                 'assigned':'Owner: check guided setup again and approve configuration. Keys are checked automatically.',
-                'configured':'Configuration complete. Ask the owner to allow remote administrator access once for unattended maintenance.',
+                'configured':'Relay configuration complete. The appliance must report an active connection before Fleet can display an SSH command.',
                 'denied':'Owner declined setup. Nothing was opened. Only request again with the owner’s permission.'}
             if current and current['mode']=='admin':instructions[phase]='Ready for remote administrator maintenance.'
-            body.append('<div class="ssh-quick"><h3>Guided SSH setup</h3>'+chip('Administrator' if current and current['mode']=='admin' else phase.replace('_',' ').title(),'good' if phase=='configured' or (current and current['mode']=='admin') else 'warning')+'<p>'+e(instructions[phase])+'</p>')
+            elif phase=='configured' and current:instructions[phase]='A temporary diagnostic session is reported. Administrator access requires a current administrator report.'
+            body.append('<div class="ssh-quick"><h3>Guided SSH setup</h3>'+chip('Administrator online' if current and current['mode']=='admin' else 'Setup complete · awaiting connection' if phase=='configured' and not current else phase.replace('_',' ').title(),'good' if current and current['mode']=='admin' else 'warning' if phase=='configured' and not current else 'good' if phase=='configured' else 'warning')+'<p>'+e(instructions[phase])+'</p>')
             if params.get('_guided_error'):body.append('<p class="notice warning">'+e(params['_guided_error'])+'</p>')
             if job and job['assignment']:
                 import base64,hashlib
@@ -206,7 +207,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
                 body.append('<p class="notice good">Temporary diagnostic access reported; reachability not yet verified.</p>')
                 body.append(post(csrf,'/guided-ssh-test','Test diagnostic connection',{'id':r['id']},cls='primary'))
             if phase=='configured' and not job['local_key']:
-                body.append('<p class="muted">Existing technician key stays on its original workstation. Use the SSH command below with that key.</p>')
+                body.append('<p class="muted">This configuration uses the technician key on the original workstation. Once an administrator connection is reported, Fleet will display the command for that workstation.</p>')
             if job and job['test'] and not (current and current['mode']=='admin'):body.append('<p role="status">'+e(job['test'])+'</p>')
             body.append('</div>')
             if not job and quick:body.append('<p class="chip">Existing relay assignment registered</p>')
@@ -219,7 +220,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             if current and cmd and not quick and not (job and job['local_key']):
                 if current['mode']=='admin':cmd=cmd.replace('ssh ','ssh -t ',1)+' sudo -n -i'
                 body.append('<p class="notice good"><strong>Access authorized.</strong> Latest access heartbeat valid until '+e(current["expires"])+'. Reachability is not yet verified.</p><code id="reverse-ssh-command">'+e(cmd)+'</code><button type="button" class="secondary copy-command" data-copy="reverse-ssh-command">Copy relay SSH command</button>')
-            elif not current:body.append('<p class="notice warning"><strong>No active access report.</strong> If already authorized, check appliance connectivity; otherwise ask the owner to allow remote administrator access once.</p><details><summary>Advanced: manual listener assignment</summary><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form></details>')
+            elif not current:body.append('<div class="notice warning ssh-recovery"><strong>No active relay connection reported</strong><ol><li>Open the appliance’s Owner Tools → Remote access.</li><li>If administrator access is already authorized, reconnect the relay. Do not revoke access or repeat setup.</li><li>Wait for the appliance to report a connection, then refresh Fleet.</li></ol><p>If the worker remains offline, check its systemd journal on the appliance. Older host revisions may need a signed management update before reporting administrator access.</p></div><details><summary>Advanced: manual listener assignment</summary><form method="post" action="/ssh-assignment" class="filters">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Provisioned relay listener port</span><input type="number" name="port" min="20000" max="59999" required value="{e(assignment["forward_port"] if assignment else "")}"></label><label class="field"><span>Dedicated support account</span><input name="user" required value="{e(assignment["support_user"] if assignment else "support")}"></label><button class="secondary">Save relay assignment</button></form></details>')
         if agent:
             events=db.execute('SELECT event,at FROM ssh_events WHERE agent=? ORDER BY id DESC LIMIT 12',(agent['id'],)).fetchall()
             body.append('<details><summary>Recent SSH access activity</summary>')
@@ -234,14 +235,20 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             else:
                 body.append('<details><summary>Advanced: signed host updates</summary><p>Use the workstation that owns the technician key for this assignment.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button></details>')
         body.append('</section>')
-        body.append(section_start('remote-support','Direct SSH support','⌘','blue')+'<p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions">')
-        if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
-        if r["consent"] and r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
-        if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
+        body.append(section_start('remote-support','Direct LAN SSH (optional)','⌘','blue')+'<p class="muted">This separate connection is for an explicitly configured LAN or direct SSH host. Cross-network relay access does not require it.</p>')
+        direct=bool(r["consent"] and r["host"])
+        if direct:
+            body.append('<details><summary>Direct SSH command</summary><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions"><button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
+            if r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
+            if remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
+            body.append('</div></details>')
+        else:body.append('<p class="muted"><strong>Not configured.</strong> Use Cross-network SSH support above.</p>')
         if r["id"] in agents:
-            agent=agents[r["id"]];body.append(chip("Management agent revoked" if agent["revoked"] else "Outbound management agent","warning" if agent["revoked"] else "good"))
-            if not agent["revoked"]:body.append(post(csrf,"/agent-revoke","Revoke agent",{"agent":agent["id"]},cls="danger"))
-        body.append('</div></section>')
+            agent=agents[r["id"]]
+            body.append(chip("Management agent revoked" if agent["revoked"] else "Outbound management agent enrolled","warning" if agent["revoked"] else "good"))
+            if not agent["revoked"]:
+                body.append('<details><summary>Manage enrollment</summary><p class="muted">Revoking the agent withdraws its enrollment; it is not a way to reconnect SSH.</p>'+post(csrf,"/agent-revoke","Revoke agent",{"agent":agent["id"]},cls="danger")+'</details>')
+        body.append('</section>')
         body.append(section_start('maintenance','Remote maintenance requests','⚙','purple')+'<p class="muted">Owner Tools runs permitted routine requests under a current customer grant. Other requests require individual approval. Customers can revoke the grant at any time. Requests expire 30 minutes after becoming available.</p>')
         if agent and not agent["revoked"] and r["consent"]:
             body.append('<form method="post" action="/maintenance-request" class="filters maintenance-form">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target application or service</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact revision or package tag</span><input name="revision" maxlength="40"></label><label class="field"><span>Schedule for later (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
