@@ -45,3 +45,23 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'revision or update sequence'):
                 m.deliver(self.fixture(), Path('/fixture/key'), Path(__file__), Path('/fixture/package'))
             self.assertEqual(run.call_count,2)
+
+    def test_exact_staged_retry_and_local_guarded_activation(self):
+        import json
+        from unittest.mock import Mock
+        manifest={'base':'a'*40,'target':'b'*40,'sequence':3}
+        state={'installed':manifest['base'],'target':manifest['target'],'previous':manifest['base'],'sequence':3,'phase':'staged'}
+        with patch.object(m,'copy_package',return_value=manifest),patch.object(m,'config_file',return_value=Path('/fixture/config')) as config,patch.object(m,'run',side_effect=[Mock(stdout='0'),Mock(stdout=json.dumps(state)),Mock()]) as run:
+            m.deliver(self.fixture(),Path('/fixture/key'),Path(__file__),Path('/fixture/package'),True,local_relay=True,guarded=True)
+            config.assert_called_once()
+            self.assertTrue(config.call_args.kwargs['local_relay'])
+            self.assertEqual(run.call_count,3)
+            self.assertIn('host_update_guard.py activate',run.call_args.args[-1])
+    def test_installed_retry_does_not_reboot(self):
+        import json
+        from unittest.mock import Mock
+        manifest={'base':'a'*40,'target':'b'*40,'sequence':3}
+        state={'installed':manifest['target'],'target':manifest['target'],'previous':manifest['base'],'sequence':3,'phase':'installed'}
+        with patch.object(m,'copy_package',return_value=manifest),patch.object(m,'config_file',return_value=Path('/fixture/config')),patch.object(m,'run',side_effect=[Mock(stdout='0'),Mock(stdout=json.dumps(state))]) as run:
+            m.deliver(self.fixture(),Path('/fixture/key'),Path(__file__),Path('/fixture/package'),True,local_relay=True,guarded=True)
+            self.assertEqual(run.call_count,2)

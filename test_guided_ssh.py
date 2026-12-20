@@ -86,6 +86,23 @@ class GuidedTests(unittest.TestCase):
             fleet.enrollment.revoke(db,self.agent)
             with self.assertRaises(ValueError):g.admin_connection(db,self.agent)
 
+    def test_standing_enrollment_renews_only_while_authorized(self):
+        with fleet.connect() as db:
+            rid=self.enroll(db,self.agent,self.token)
+            g.queue(db,rid);req=self.owner(db,'status')['request']
+            self.owner(db,'prepare',request=req,prepared=self.prepared(self.agent))
+            g.complete(db,self.agent,req,self.assignment(self.agent),True)
+            self.owner(db,'configured',request=req)
+            soon=(fleet.enrollment.now()+dt.timedelta(days=1)).isoformat()
+            db.execute('UPDATE fleet_agents SET expires=? WHERE id=?',(soon,self.agent))
+            data={'id':self.agent,'state':'active','relay':'relay.example.com','relay_port':2222,'forward_port':20000,'support_user':'jobbi-support','expires':(fleet.enrollment.now()+dt.timedelta(minutes=8)).isoformat()}
+            fleet.ssh_support.accept(db,self.token,data)
+            self.assertEqual(db.execute('SELECT expires FROM fleet_agents WHERE id=?',(self.agent,)).fetchone()[0],soon)
+            fleet.ssh_support.accept(db,self.token,{**data,'mode':'admin'})
+            self.assertGreater(dt.datetime.fromisoformat(db.execute('SELECT expires FROM fleet_agents WHERE id=?',(self.agent,)).fetchone()[0]),fleet.enrollment.now()+dt.timedelta(days=360))
+            fleet.enrollment.revoke(db,self.agent)
+            with self.assertRaises(ValueError):fleet.ssh_support.accept(db,self.token,{**data,'mode':'admin'})
+
     def test_admin_cli_pins_host_and_requests_root_only_after_check(self):
         from types import SimpleNamespace
         d=self.assignment(self.agent)

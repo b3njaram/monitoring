@@ -10,7 +10,7 @@ name=$(docker inspect --format '{{.Name}}' "$id"); name=${name#/}
 sudo test -f /etc/jobbi-relay/settings.json
 sudo systemctl is-active --quiet jobbi-relay.service
 sudo install -d -m 0755 /usr/local/lib/jobbi-guided-relay
-sudo install -o root -g root -m 0644 provision_relay.py guided_relay_worker.py /usr/local/lib/jobbi-guided-relay/
+sudo install -o root -g root -m 0644 provision_relay.py guided_relay_worker.py managed_host_update.py deploy_host_update.py /usr/local/lib/jobbi-guided-relay/
 sudo tee /etc/systemd/system/jobbi-guided-relay.service >/dev/null <<EOF
 [Unit]
 Description=JobbiSoft guided SSH public assignment worker
@@ -39,6 +39,13 @@ exec /usr/bin/python3 /usr/local/lib/jobbi-guided-relay/guided_relay_worker.py -
 EOF
 sudo chown root:root /usr/local/bin/jobbi-connect
 sudo chmod 0755 /usr/local/bin/jobbi-connect
+sudo tee /usr/local/bin/jobbi-deploy >/dev/null <<EOF
+#!/bin/bash
+set -euo pipefail
+exec /usr/bin/python3 /usr/local/lib/jobbi-guided-relay/managed_host_update.py --container $name "\$@"
+EOF
+sudo chown root:root /usr/local/bin/jobbi-deploy
+sudo chmod 0755 /usr/local/bin/jobbi-deploy
 sudo systemctl daemon-reload
 sudo systemctl enable --now jobbi-guided-relay.timer
 echo 'Guided relay worker installed. Open Fleet to request setup.'

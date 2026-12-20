@@ -227,7 +227,12 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             for event in events:body.append('<p><strong>'+e(event['event'].replace('_',' ').capitalize())+'</strong> · '+e(event['at'])+'</p>')
             body.append('<p class="muted">Connection requests and exit status from the Mac mini helper, and appliance access reports. Not a transcript of commands or proof of all direct SSH logins.</p></details>')
         if cfg and agent and not agent['revoked'] and r['consent'] and ssh_support.active(db,agent['id']) and ssh_support.known_hosts(db,agent['id']) and ssh_support.transport()=='cloudflare':
-            body.append('<details><summary>Advanced: signed host updates</summary><p>On the technician workstation, open Fleet’s signed host update dialog with the verified assignment for this appliance.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button></details>')
+            access=ssh_support.active(db,agent['id'])
+            if access['mode']=='admin' and job and job['local_key']:
+                deploy='sudo jobbi-deploy '+agent['id']+' --help'
+                body.append('<details><summary>Signed management updates</summary><p>From the Mac mini, deliver a signed package using the existing appliance key. No assignment JSON or workstation required. Stage first, then use guarded activation during a maintenance window.</p><code id="host-update-help">'+e(deploy)+'</code><button type="button" class="secondary copy-command" data-copy="host-update-help">Copy deployment help command</button><p>After connecting, use <code>sudo jobbi-maintain status</code> for application updates and recovery.</p></details>')
+            else:
+                body.append('<details><summary>Advanced: signed host updates</summary><p>Use the workstation that owns the technician key for this assignment.</p><code id="host-update-dialog">python3 host_update_gui.py</code><button type="button" class="secondary copy-command" data-copy="host-update-dialog">Copy dialog launch command</button></details>')
         body.append('</section>')
         body.append(section_start('remote-support','Direct SSH support','⌘','blue')+'<p class="muted">Use this command from your trusted technician terminal. Host keys must already be verified.</p><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions">')
         if r["consent"] and r["host"]:body.append('<button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')

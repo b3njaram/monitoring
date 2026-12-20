@@ -75,12 +75,16 @@ def accept(db,t,data):
     required={'id','state','relay','relay_port','forward_port','support_user','expires'}
     mode=data.get('mode','temporary')
     if set(data) not in (required,required|{'mode'}) or data['state']!='active' or mode not in ('temporary','admin'):raise ValueError('Invalid support report')
-    eligible(db,agent);cfg=settings()
+    enrollment_row=eligible(db,agent);cfg=settings()
     a=db.execute('SELECT * FROM ssh_assignments WHERE agent=?',(agent,)).fetchone()
     if not cfg or not a or data['relay']!=cfg[0] or type(data['relay_port']) is not int or data['relay_port']!=cfg[2] or type(data['forward_port']) is not int or data['forward_port']!=a['forward_port'] or data['support_user']!=a['support_user']:raise ValueError('Relay assignment mismatch')
     exp=dt.datetime.fromisoformat(data['expires']);now=enrollment.now()
     if exp.tzinfo is None or not now<exp<=now+dt.timedelta(minutes=61):raise ValueError('Invalid session expiration')
     if mode=='admin' and (transport()!='cloudflare' or a['support_user']!='jobbi-support' or not db.execute('SELECT 1 FROM ssh_provisioned WHERE agent=?',(agent,)).fetchone() or exp>now+dt.timedelta(minutes=9)):raise ValueError('Invalid administrator presence report')
+    # Keep a currently authorized standing appliance enrolled while its
+    # authenticated relay is online. Never renew expired or revoked agents.
+    if mode=='admin' and dt.datetime.fromisoformat(enrollment_row['expires'])<now+dt.timedelta(days=30):
+        db.execute('UPDATE fleet_agents SET expires=? WHERE id=?',((now+dt.timedelta(days=365)).isoformat(),agent))
     previous=active(db,agent)
     db.execute('INSERT INTO ssh_sessions(agent,expires,received,mode) VALUES(?,?,?,?) ON CONFLICT(agent) DO UPDATE SET expires=excluded.expires,received=excluded.received,mode=excluded.mode',(agent,exp.isoformat(),now.isoformat(),mode))
     if not previous or previous['mode']!=mode:event(db,agent,'admin_access_reported' if mode=='admin' else 'customer_session_reported')
