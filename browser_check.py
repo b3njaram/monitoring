@@ -11,6 +11,13 @@ with sync_playwright() as p:
         page.goto("http://127.0.0.1:8795/")
         page.get_by_role("heading",name="Your fleet at a glance").wait_for()
         assert page.locator(".metric .tile-icon").count()==4
+        page.locator("#language-toggle").click()
+        assert page.get_by_role("heading",name="Tu flota de un vistazo").is_visible()
+        assert page.locator("html").get_attribute("lang")=="es"
+        page.reload()
+        assert page.get_by_role("heading",name="Tu flota de un vistazo").is_visible()
+        page.locator("#language-toggle").click()
+        assert page.get_by_role("heading",name="Your fleet at a glance").is_visible()
         for appearance in ("Light","Dark","Auto"):
             page.locator("#theme-toggle").click()
             assert appearance in page.locator("#theme-toggle").inner_text()
