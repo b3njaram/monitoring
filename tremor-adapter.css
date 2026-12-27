@@ -1,0 +1,83 @@
+/* Apache-2.0 — adapted from Tremor Labs template-dashboard-oss
+ * src/components/ui/navigation/sidebar.tsx, src/app/(main)/overview/page.tsx,
+ * src/components/ui/overview/DashboardProgressBarCard.tsx and ProgressBar.tsx.
+ * Actual template utility groups compiled with Tailwind, with JobbiSoft's
+ * server-rendered markup substituted for the original Next.js data model.
+ */
+@tailwind utilities;
+:root { --tr-surface:#fff;--tr-bg:#fff;--tr-muted:#6b7280;--tr-text:#111827;--tr-line:#e5e7eb;--tr-soft:#f3f4f6;--tr-accent:#4f46e5;--tr-accent-ink:#fff;--tr-progress:#e5e7eb; }
+:root[data-theme=dark],:root[data-business-theme=dark]{--tr-surface:#030712;--tr-bg:#030712;--tr-muted:#9ca3af;--tr-text:#f9fafb;--tr-line:#1f2937;--tr-soft:#111827;--tr-accent:#818cf8;--tr-accent-ink:#111827;--tr-progress:#1f2937}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]):not([data-business-theme=light]){--tr-surface:#030712;--tr-bg:#030712;--tr-muted:#9ca3af;--tr-text:#f9fafb;--tr-line:#1f2937;--tr-soft:#111827;--tr-accent:#818cf8;--tr-accent-ink:#111827;--tr-progress:#1f2937}}
+:root,:root[data-theme=dark],:root[data-theme=light],:root[data-business-theme=dark],:root[data-business-theme=light] {--bg:var(--tr-bg);--panel:var(--tr-surface);--card:var(--tr-surface);--text:var(--tr-text);--ink:var(--tr-text);--muted:var(--tr-muted);--line:var(--tr-line);--soft:var(--tr-soft);--accent:var(--tr-accent);--primary:var(--tr-accent);--shadow:none;--good:#059669;--good-bg:#10b98117;--warn:#d97706;--warn-bg:#f59e0b17;--blue:#2563eb;--blue-bg:#3b82f617;--purple:#7c3aed;--purple-bg:#8b5cf617;font:14px/1.5 ui-sans-serif,system-ui,sans-serif}
+body {background:var(--tr-bg);color:var(--tr-text)}
+/* Sidebar desktop variant from Sidebar() */
+.shell,.business-workspace{grid-template-columns:288px minmax(0,1fr)}
+.shell .sidebar,.business-workspace .business-rail{@apply flex flex-col gap-y-6 overflow-y-auto border-r p-4; background:var(--tr-surface);border-color:var(--tr-line);box-shadow:none; width:auto}
+.shell .brand,.business-workspace .business-brand{@apply flex items-center gap-x-2.5 rounded-md px-2 py-1.5; background:transparent;border:1px solid var(--tr-line);min-height:52px;margin:0;color:var(--tr-text);font-weight:600}
+.shell .brand strong,.business-brand strong{font-size:14px;letter-spacing:0;line-height:20px}
+.shell .logo,.business-workspace .business-mark{@apply flex items-center justify-center rounded-md text-sm font-medium; width:32px;height:32px;background:#4f46e5;color:#fff;box-shadow:none}
+.shell .sidebar nav,.business-workspace .business-rail nav{@apply flex flex-1 flex-col gap-y-0.5; margin:0}
+.shell .sidebar nav a,.business-workspace .business-rail nav button,.business-workspace .business-rail nav a{@apply flex items-center gap-x-2.5 rounded-md px-2 py-1.5 text-sm font-medium transition; text-align:left;min-height:34px;border:0;box-shadow:none;background:transparent;color:var(--tr-muted)}
+.shell .sidebar nav a:hover,.business-workspace .business-rail nav button:hover,.business-workspace .business-rail nav a:hover{background:var(--tr-soft);color:var(--tr-text)}
+.shell .sidebar nav a[aria-current=page],.business-workspace .business-rail nav button.active{color:var(--tr-accent);background:var(--tr-soft);border:0;box-shadow:none}
+.shell .sidebar nav a[aria-current=page]::before,.business-workspace .business-rail nav button.active::before{display:none}
+.shell .sidebar .nav-icon,.business-rail .nav-icon{@apply size-4 shrink-0; background:none;border-radius:0;font-size:15px;color:inherit}
+.shell .sidebar .nav-group-label,.business-rail .business-nav-title{@apply text-xs font-medium leading-6; color:var(--tr-muted);margin:20px 0 4px;padding:0 8px;text-transform:none;letter-spacing:0}
+.business-rail .business-nav-group{display:grid;gap:2px;margin:0}
+.shell main,.business-workspace{max-width:none}
+.shell main{padding:0 clamp(20px,3.5vw,52px) 32px}
+.business-workspace>section,.business-workspace>header,.business-workspace>#status{margin-left:0}
+.shell .top,.business-workspace>header{@apply flex items-center justify-between border-b; border-color:var(--tr-line);min-height:64px;background:var(--tr-surface);color:var(--tr-muted);box-shadow:none}
+.shell .heading,.business-workspace .page-intro{@apply mt-8 mb-4;align-items:center}
+.shell .heading h1,.business-workspace .page-intro h2,.business-workspace>section>h2{@apply text-lg font-semibold sm:text-xl; color:var(--tr-text);letter-spacing:-.025em;margin:0 0 5px}
+.shell h2,.business-workspace .insight-panel h3{@apply text-sm font-semibold; color:var(--tr-text);letter-spacing:0}
+.shell .heading p,.business-workspace .page-intro p{@apply text-sm; color:var(--tr-muted);margin:0}
+.shell .eyebrow,.business-workspace .eyebrow{display:none}
+/* Current billing cycle metrics and overview chart section. */
+.shell .metrics,.business-workspace #overviewMetrics{@apply mt-4 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:mt-6 xl:grid-cols-4; padding:0 0 28px;margin-bottom:24px;border-bottom:1px solid var(--tr-line)}
+.shell .metrics .metric,.business-workspace #overviewMetrics .metric{@apply flex flex-col justify-between; border:0;border-left:1px solid var(--tr-line);border-radius:0;min-height:94px;padding:3px 18px;background:none;box-shadow:none;gap:6px;overflow:visible}
+.shell .metrics .metric:first-child,.business-workspace #overviewMetrics .metric:first-child{border-left:0;padding-left:0}
+.shell .metrics .metric::after,.shell .metrics .metric::before,.business-workspace #overviewMetrics .metric::before,.business-workspace #overviewMetrics .metric::after{display:none}
+.shell .metrics .metric small,.business-workspace #overviewMetrics .metric small{@apply font-bold text-sm; color:var(--tr-text)}
+.shell .metrics .metric strong,.business-workspace #overviewMetrics .metric strong{@apply text-3xl font-semibold; color:var(--tr-text);letter-spacing:-.03em;line-height:1.25}
+.shell .metrics .metric>span:not(.tile-icon){@apply text-xs; color:var(--tr-muted)}
+.shell .metrics .tile-icon{width:20px;height:20px;border-radius:4px;background:var(--tr-soft);color:var(--tr-accent);font-size:13px;top:4px;right:6px}
+.shell .overview-insights,.business-workspace .business-insights{@apply grid gap-10;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);margin:24px 0 32px}
+.shell .overview-insights>section,.business-workspace .insight-panel{border:0;border-radius:0;background:transparent;box-shadow:none;padding:0}
+.shell .health-visual{display:flex;gap:20px;align-items:center;min-height:140px}
+.shell .fleet-ring{width:110px;height:110px;flex:0 0 110px;box-shadow:none}
+.shell .health-count>div,.business-workspace .order-bar>div{@apply flex justify-between text-sm; color:var(--tr-text)}
+.shell progress,.business-workspace progress{width:100%;height:6px;appearance:none;border:0;border-radius:999px;background:var(--tr-progress);overflow:hidden}
+.shell progress::-webkit-progress-bar,.business-workspace progress::-webkit-progress-bar{background:var(--tr-progress);border-radius:999px}
+.shell progress::-webkit-progress-value,.business-workspace progress::-webkit-progress-value{background:var(--tr-accent);border-radius:999px}
+.shell progress::-moz-progress-bar,.business-workspace progress::-moz-progress-bar{background:var(--tr-accent);border-radius:999px}
+.shell .overview-workflows>div{padding:0 0 16px}
+.shell .inventory-panel,.business-workspace .payment-panel{border:0;border-top:1px solid var(--tr-line);border-radius:0;box-shadow:none;padding:24px 0;background:none}
+.shell .overview-table,.business-workspace .business-table-area{border:1px solid var(--tr-line);border-radius:8px;overflow:auto}
+.shell table,.business-workspace table{border-spacing:0;border-collapse:collapse;width:100%;font-size:13px}
+.shell th,.business-workspace th{@apply text-left text-xs font-medium; color:var(--tr-muted);background:var(--tr-soft);padding:10px 12px}
+.shell td,.business-workspace td{padding:12px;border-bottom:1px solid var(--tr-line)}
+.shell .empty,.business-workspace .empty-state{border:1px dashed var(--tr-line);border-radius:8px;padding:30px 18px;text-align:center;background:none;min-height:0}
+.shell .empty-icon{background:var(--tr-soft);color:var(--tr-accent);border-radius:6px}
+.shell main>section:not(.inventory-panel),.business-workspace>section:not(#overview){box-shadow:none}
+.shell button,.shell .button,.business-workspace button,.business-workspace input,.business-workspace select{border-radius:6px;font-size:13px;min-height:34px;padding:7px 12px;box-shadow:none}
+.shell .primary,.business-workspace .primary-action{background:#4f46e5;color:white;border:1px solid #4f46e5}
+.shell .secondary,.business-workspace button:not(.primary-action){background:var(--tr-surface);color:var(--tr-text);border-color:var(--tr-line)}
+.shell .sidebar nav a:focus-visible,.business-workspace nav button:focus-visible{outline:2px solid var(--tr-accent);outline-offset:2px}
+@media(max-width:1023px){.shell,.business-workspace{grid-template-columns:minmax(0,1fr)}.shell .sidebar,.business-workspace .business-rail{height:auto;position:relative;padding:10px 12px;gap:8px}.shell .sidebar nav,.business-workspace .business-rail nav{flex-direction:row;overflow-x:auto;flex-wrap:nowrap}.business-rail .business-nav-group{display:flex;flex:none}.shell .sidebar .nav-group-label,.business-rail .business-nav-title,.shell .sidebar-foot,.business-rail-footer{display:none}.shell .sidebar nav a,.business-workspace .business-rail nav button,.business-workspace .business-rail nav a{white-space:nowrap;flex:none}.shell .brand,.business-workspace .business-brand{width:max-content;min-height:38px}.shell main{padding:0 16px 24px}.shell .overview-insights,.business-workspace .business-insights{grid-template-columns:1fr;gap:20px}}
+@media(max-width:639px){.shell .metrics,.business-workspace #overviewMetrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.shell .metrics .metric,.business-workspace #overviewMetrics .metric{padding:3px 10px;min-height:75px}.shell .metrics .metric:nth-child(odd),.business-workspace #overviewMetrics .metric:nth-child(odd){border-left:0;padding-left:0}.shell .metrics .metric strong,.business-workspace #overviewMetrics .metric strong{font-size:24px}.shell .health-visual{gap:10px}.shell .fleet-ring{width:88px;height:88px;flex-basis:88px}.shell .heading,.business-workspace .page-intro{margin-top:20px}.shell .top,.business-workspace>header{flex-wrap:wrap;gap:8px}.shell .metrics .tile-icon{display:none}.business-workspace>section{padding:0 12px}.shell button,.shell .button,.business-workspace button{min-height:34px}}
+
+.shell .fleet-ring>div{width:82px;height:82px}
+.shell .fleet-ring strong{font-size:24px}
+.shell .health-legend{flex:1;min-width:0}
+.shell .top-right .private{background:var(--tr-soft);color:var(--tr-muted)}
+.shell .heading .actions{margin-left:auto}
+.business-workspace>section#overview{padding-top:0;border:0;box-shadow:none;background:transparent}
+.business-workspace>header{padding:0 0 0 24px}
+.business-workspace .business-location h1{font-size:13px;letter-spacing:0}
+.business-workspace .insight-heading{margin-bottom:16px}
+.business-workspace .payment-panel{margin-top:12px}
+.business-workspace #overviewMetrics .metric{min-width:0}
+.business-workspace .breakdown-row{margin-bottom:14px}
+@media(max-width:1023px){.business-workspace{display:block;padding:0 14px 24px}.business-workspace>header,.business-workspace>section,.business-workspace>#status,.business-workspace>footer{margin:0}.business-workspace>header{padding:8px 0}.business-workspace .business-rail{margin:0 -14px 14px;overflow:hidden;position:sticky;top:0;z-index:20}}
+@media(max-width:639px){.shell .fleet-ring>div{width:64px;height:64px}.shell .fleet-ring strong{font-size:20px}.shell .fleet-ring small{font-size:9px}.shell .metrics .metric small,.business-workspace #overviewMetrics .metric small{font-size:12px}}
