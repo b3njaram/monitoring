@@ -210,3 +210,21 @@ main details[open]>summary{border-bottom:1px solid var(--line)}
 .ssh-recovery p{margin:10px 0 0}
 #cross-network,#remote-support,#cross-network details,#remote-support details{min-width:0;max-width:100%}
 #cross-network code,#cross-network pre,#remote-support code,#remote-support pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%;min-width:0}
+
+/* Fleet analytics workspace — retain all operational views and actions. */
+:root{--shadow:0 4px 18px #15251a09}
+.shell{grid-template-columns:216px minmax(0,1fr)}
+.sidebar{padding:22px 13px;box-shadow:3px 0 18px #17281b05}
+.sidebar nav a{border:0;border-left:3px solid transparent;border-radius:8px;transition:background .18s,color .18s,border-color .18s}
+.sidebar nav a[aria-current=page]{border-color:var(--accent);background:var(--soft)}
+.sidebar nav .nav-icon{background:transparent!important}
+.shell main{max-width:1640px;padding-inline:clamp(18px,2.5vw,38px)}
+.top{min-height:63px}
+.metrics{gap:10px}
+.metric{padding:14px 16px;border-radius:12px;min-width:0;box-shadow:var(--shadow)}
+.metric strong{font-variant-numeric:tabular-nums;letter-spacing:-.035em}
+.cards{gap:12px}.request-card{border-radius:12px;box-shadow:var(--shadow)}
+table{font-variant-numeric:tabular-nums}th{font-size:.78rem;letter-spacing:.025em}td,th{padding:10px 12px}
+button,a.button{transition:background .15s,border-color .15s}
+@media(max-width:900px){.shell{grid-template-columns:minmax(0,1fr)}.sidebar{position:relative;height:auto;padding:12px}.shell main{padding-inline:16px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
