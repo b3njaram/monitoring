@@ -228,3 +228,38 @@ table{font-variant-numeric:tabular-nums}th{font-size:.78rem;letter-spacing:.025e
 button,a.button{transition:background .15s,border-color .15s}
 @media(max-width:900px){.shell{grid-template-columns:minmax(0,1fr)}.sidebar{position:relative;height:auto;padding:12px}.shell main{padding-inline:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+
+/* Operational overview: readable reporting, compact KPI grid and actual inventory table. */
+.shell{grid-template-columns:214px minmax(0,1fr)}
+.sidebar{padding:20px 13px;background:var(--panel)}
+.sidebar .brand{padding:0 8px 24px}
+.sidebar nav a{min-height:42px;font-size:13px;border-radius:6px}
+.shell main{padding:0 28px 32px;max-width:none}
+.top{min-height:59px;border-bottom:1px solid var(--line)}
+.heading{margin:24px 0 16px}
+.heading h1{font-size:clamp(26px,2.6vw,36px);letter-spacing:-.035em}
+.metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.metric{position:relative;min-height:116px;padding:15px;border:1px solid var(--line);border-radius:10px;box-shadow:none;overflow:hidden}
+.metric.tone-blue{background:color-mix(in srgb,var(--blue-bg) 78%,var(--panel))}
+.metric.tone-good{background:color-mix(in srgb,var(--good-bg) 78%,var(--panel))}
+.metric.tone-purple{background:color-mix(in srgb,var(--purple-bg) 75%,var(--panel))}
+.metric.tone-warning{background:color-mix(in srgb,var(--warn-bg) 75%,var(--panel))}
+.metric .tile-icon{position:absolute;right:12px;top:12px}
+.metric small{padding-right:30px}.metric strong{font-size:28px}
+.overview-insights{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
+.overview-insights section,.inventory-panel{border-radius:10px;margin:0;box-shadow:none;padding:18px;background:var(--panel)}
+.overview-insights h2,.inventory-panel h2{font-size:17px;margin:0 0 13px}
+.health-count{margin:12px 0 16px}.health-count>div{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:7px}
+.health-count progress{display:block;width:100%;height:12px;border:0;border-radius:6px;overflow:hidden;accent-color:var(--accent)}
+.health-count progress::-webkit-progress-bar{background:var(--line)}.health-count progress::-webkit-progress-value{background:var(--accent)}
+.health-count .health-warning::-webkit-progress-value{background:var(--warn)}.health-count .health-neutral::-webkit-progress-value{background:var(--muted)}
+.overview-workflows{display:grid;gap:14px}.overview-workflows>div+div{border-top:1px solid var(--line);padding-top:14px}
+.overview-workflows p{font-size:13px;margin:5px 0 10px}
+.overview-table{overflow:auto;max-width:100%}.overview-table table{width:100%;border-collapse:collapse;text-align:left;font-size:12px;min-width:650px}
+.overview-table th{background:var(--bg);color:var(--muted);font-weight:600;white-space:nowrap}
+.overview-table td,.overview-table th{padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.overview-table td small{display:block;color:var(--muted);margin-top:2px}.overview-table td details{font-size:11px;margin-top:4px}.overview-table .actions{flex-wrap:nowrap}
+.overview-table .button{font-size:11px;padding:6px 9px;min-height:30px}
+@media(max-width:1100px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.shell{display:block}.shell main{padding:0 12px 24px}.sidebar{padding:10px 12px}.sidebar .brand{padding:0 4px 9px}.sidebar nav a{min-height:40px;font-size:12px}.overview-insights{grid-template-columns:1fr}.overview-insights section,.inventory-panel{padding:13px}.metric{min-height:105px;padding:10px}.metric small{padding-right:15px}.metric .tile-icon{right:5px;top:5px}.metric strong{font-size:23px}}

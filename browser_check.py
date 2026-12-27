@@ -11,6 +11,8 @@ with sync_playwright() as p:
         page.goto("http://127.0.0.1:8795/")
         page.get_by_role("heading",name="Your fleet at a glance").wait_for()
         assert page.locator(".metric .tile-icon").count()==4
+        assert page.locator(".health-overview progress").count()==3
+        assert page.locator(".inventory-panel table").is_visible()
         page.locator("#language-toggle").click()
         assert page.get_by_role("heading",name="Tu flota de un vistazo").is_visible()
         assert page.locator("html").get_attribute("lang")=="es"
@@ -133,3 +135,4 @@ with sync_playwright() as p:
             page.screenshot(path=str(out/f"maintenance-{width}.png"),full_page=True)
         context.close()
     browser.close()
+

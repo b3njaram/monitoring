@@ -103,6 +103,21 @@ def card(r,report,remaining):
     data,label,tone=health(report)
     support,end,n=term(remaining,r,"support")
     return f'<article class="appliance"><div class="card-head"><div class="device-icon" aria-hidden="true">▣</div><div class="grow"><h3>{e(r["client"])}</h3><p>{e(r["location"])} · {e(r["serial"] or "No asset ID")}</p></div>{chip(label,tone)}</div><div class="card-facts"><div><small>Support</small><strong>{e(support)}</strong><span>{e(end)}</span></div><div><small>Release</small><strong>{e((data or {}).get("release",r["release"])[:12] or "Unknown")}</strong></div><div><small>Storage free</small><strong>{e(str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—")}</strong></div></div><div class="chips">{"".join(service_chip(s) for s in r["services"].split(", ") if s)}</div><div class="actions">{link("Open","device","primary",id=r["id"])}{link("Edit","edit",id=r["id"])}</div></article>'
+def inventory_overview(rows,reports,remaining):
+    output=['<div class="overview-table"><table><thead><tr><th>Appliances</th><th>Health status</th><th>Support</th><th>Release</th><th>Storage free</th><th>Actions</th></tr></thead><tbody>']
+    for r in rows:
+        data,label,tone=health(reports.get(r["id"]))
+        support,end,_=term(remaining,r,"support")
+        free=str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—"
+        output.append(f'<tr><td><strong>{e(r["client"])}</strong><small>{e(r["location"])} · {e(r["serial"] or "No asset ID")}</small><details><summary>Installed services</summary><div class="chips">{"".join(service_chip(x) for x in r["services"].split(", ") if x)}</div></details></td><td>{chip(label,tone)}</td><td>{e(support)}<small>{e(end)}</small></td><td>{e((data or {}).get("release",r["release"])[:12] or "Unknown")}</td><td>{e(free)}</td><td><div class="actions">{link("Open","device","primary",id=r["id"])}{link("Edit","edit",id=r["id"])}</div></td></tr>')
+    return "".join(output)+"</tbody></table></div>"
+
+def fleet_health_overview(stats):
+    counts=[(label,sum(tone==key for _,_,tone in stats),key) for label,key in (("Recent report","good"),("Needs attention","warning"),("Not reporting","neutral"))]
+    total=len(stats)
+    bars=''.join(f'<div class="health-count"><div><span>{e(label)}</span><strong>{count}</strong></div><progress class="health-{key}" value="{count}" max="{max(total,1)}" aria-label="{e(label)}"></progress></div>' for label,count,key in counts)
+    return '<section class="health-overview"><h2>Health & reporting</h2>'+bars+'</section>'
+
 def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     params=params or {};rows=list(db.execute("SELECT * FROM appliances WHERE removed IS NULL ORDER BY client COLLATE NOCASE"))
     reports={r["appliance"]:r for r in db.execute("SELECT * FROM device_health")}
@@ -119,7 +134,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     current="appliances" if view in ("device","edit","add") else view
     body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">']
     for key,label,icon in nav:body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{icon}</span>{label}</a>')
-    body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><span>Management console</span><div class="top-right"><span class="private"><span class="dot"></span> Private access</span><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
+    body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><span>JobbiSoft / Management console</span><div class="top-right"><span class="private"><span class="dot"></span> Private access</span><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
     def heading(k,title,desc,actions=""):
         body.append(f'<div class="heading"><div><div class="eyebrow">{e(k)}</div><h1>{e(title)}</h1><p>{e(desc)}</p></div><div class="actions">{actions}</div></div>')
     def empty(title,desc,action=""):
@@ -127,10 +142,11 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     if view=="overview":
         heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
         body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts","▣","blue")+metric("Active support plans",active,"Based on sale date","✓","good")+metric("Updates reported",updates,"From received health reports","↗","purple")+metric("Needs attention",attention,"Warnings or stale reports","!","warning" if attention else "good")+'</div>')
-        body.append('<section><div class="section-head"><div><h2>Appliances</h2><p>Recent customer records and reported health.</p></div>'+link("View all","appliances")+'</div>')
-        if rows:body.append('<div class="cards">'+"".join(card(r,reports.get(r["id"]),remaining) for r in rows[:6])+'</div>')
+        body.append('<div class="overview-insights">'+fleet_health_overview(stats)+'<section class="overview-workflows"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Release management</h2><p class="muted">Plan approved updates without executing remote commands.</p>'+link("Open rollouts","rollouts")+'</div></section></div>')
+        body.append('<section class="inventory-panel"><div class="section-head"><div><h2>Appliances</h2><p>Recent customer records and reported health.</p></div>'+link("View all","appliances")+'</div>')
+        if rows:body.append(inventory_overview(rows[:6],reports,remaining))
         else:empty("Your fleet starts here","Discover an authorized appliance over SSH, or add your first customer manually.",link("Add first appliance","add","primary"))
-        body.append('</section><section class="split"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Release management</h2><p class="muted">Plan approved updates without executing remote commands.</p>'+link("Open rollouts","rollouts")+'</div></section>')
+        body.append('</section>')
     elif view=="appliances":
         heading("FLEET / INVENTORY","Appliances","Search your customer inventory and manage individual servers.",link("+ Add appliance","add","primary"))
         q=params.get("q","")[:150].strip();status=params.get("status","all")
@@ -340,5 +356,6 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     else:raise ValueError("Unknown page")
     body.append('<footer>JobbiSoft Fleet · Private infrastructure management</footer></main></div></body></html>')
     return "".join(body)
+
 
 

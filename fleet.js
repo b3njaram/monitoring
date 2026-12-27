@@ -104,6 +104,7 @@ for(const form of document.querySelectorAll('.maintenance-form')){
 // customer records, command output, release identifiers or signed payloads.
 (()=>{
  const labels={
+  'JobbiSoft / Management console':'JobbiSoft / Consola de administración','Actions':'Acciones','Installed services':'Servicios instalados','Not reporting':'Sin reportes','No asset ID':'Sin identificador',
   'WORKSPACE':'ESPACIO DE TRABAJO','Main navigation':'Navegación principal','Overview':'Resumen','Appliances':'Equipos','Discovery':'Detección','Hardware':'Hardware','Rollouts':'Despliegues','Settings':'Ajustes',
   'Management console':'Consola de administración','Private access':'Acceso privado','Private technician workspace':'Área privada del técnico','Your fleet at a glance':'Tu flota de un vistazo','Manage appliances, customer coverage and software releases.':'Administra equipos, cobertura de clientes y versiones de software.',
   'FLEET / OVERVIEW':'FLOTA / RESUMEN','FLEET / INVENTORY':'FLOTA / INVENTARIO','FLEET / APPLIANCE':'FLOTA / EQUIPO','FLEET / CONFIGURATION':'FLOTA / CONFIGURACIÓN','FLEET / DISCOVERY':'FLOTA / DETECCIÓN','FLEET / PROCUREMENT':'FLOTA / COMPRAS','FLEET / RELEASES':'FLOTA / VERSIONES',
@@ -142,3 +143,4 @@ for(const form of document.querySelectorAll('.maintenance-form')){
  new MutationObserver(()=>translate()).observe(document.body,{subtree:true,childList:true,characterData:true});
  apply();
 })();
+
