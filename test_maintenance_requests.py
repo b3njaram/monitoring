@@ -66,3 +66,46 @@ class Tests(unittest.TestCase):
         self.assertEqual(host_followup({**row,'state':'failed'},7,'token'),'')
         self.assertEqual(host_followup({**row,'result':'{"summary":"Host update state: staged"}'},7,'token'),'')
         self.assertIn('host-verify',host_followup({**row,'operation':'host-activate','target':rev},7,'token'))
+
+    def test_bulk_updates_scope_authorization_and_history(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(fleet,'ROOT',Path(d)):
+            with fleet.connect() as db:
+                def appliance(name,agent,consent='yes',revoked=0,expired=False):
+                    values=fleet.parse_record({k:[v] for k,v in dict(client=name,location='Test',sold='2020-01-01',support='6',warranty='12',ssh_port='22',ssh_user='support',consent=consent).items()})
+                    rid=db.execute('INSERT INTO appliances(client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated) VALUES('+','.join('?' for _ in values)+')',values).lastrowid
+                    if agent:
+                        now=enrollment.now()
+                        db.execute('INSERT INTO fleet_agents(id,token_hash,expires,hostname,services,appliance,revoked) VALUES(?,?,?,?,?,?,?)',
+                                   (agent,enrollment.digest('b'*43),(now+dt.timedelta(days=-1 if expired else 1)).isoformat(),'fixture','',rid,revoked))
+                    return rid
+                one=appliance('One','a'*32)
+                two=appliance('Two','c'*32)
+                denied=appliance('Denied','d'*32,'')
+                revoked=appliance('Revoked','e'*32,revoked=1)
+                expired=appliance('Expired','f'*32,expired=True)
+                missing=appliance('Missing',None)
+                removed=appliance('Removed','1'*32)
+                db.execute('UPDATE appliances SET removed=? WHERE id=?',(enrollment.now().isoformat(),removed))
+                busy=appliance('Busy','2'*32)
+                m.queue(db,busy,'backup','')
+                self.assertEqual({c['id'] for c in m.update_candidates(db) if c['eligible']},{one,two})
+                for ids in ([],[one,one],[one,removed],[one,999]):
+                    with self.assertRaises(ValueError):m.bulk_update(db,'selected',ids)
+                self.assertEqual(len(m.update_history(db)),0)
+                self.assertEqual(m.bulk_update(db,'selected',[one,denied]),(1,1))
+                self.assertEqual(m.bulk_update(db,'all',[]),(1,6))
+                self.assertEqual(m.bulk_update(db,'all',[]),(0,7))
+                jobs=m.update_history(db)
+                self.assertEqual({j['appliance'] for j in jobs},{one,two})
+                self.assertTrue(all((j['operation'],j['target'],j['display_state'])==('vendor-update','all','pending') for j in jobs))
+                request=m.accept(db,'b'*43,{'agent':'a'*32,'action':'list'})['request']
+                m.accept(db,'b'*43,{'agent':'a'*32,'action':'claim',**{k:request[k] for k in ('id','operation','target')}})
+                self.assertEqual(m.bulk_update(db,'selected',[one]),(0,1))
+                m.accept(db,'b'*43,{'agent':'a'*32,'action':'finish','id':request['id'],'result':{'state':'succeeded','summary':'Completed'}})
+                self.assertIn('succeeded',{j['display_state'] for j in m.update_history(db)})
+                db.execute('UPDATE maintenance_requests SET expires=? WHERE agent=?',((enrollment.now()-dt.timedelta(minutes=1)).isoformat(),'c'*32))
+                self.assertIn('expired',{j['display_state'] for j in m.update_history(db)})
+                self.assertEqual(m.bulk_update(db,'selected',[two]),(1,0))
+                markup=fleet.page(db,'overview',{'updates':'1'})
+                self.assertIn('Update selected',markup)
+                self.assertNotIn('href="/?view=rollouts"',markup)

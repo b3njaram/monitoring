@@ -123,8 +123,42 @@ def fleet_health_overview(stats):
     known_pct=100*(good+warn)/max(total,1)
     return '<section class="health-overview"><h2>Health &amp; reporting</h2><div class="health-visual"><div class="fleet-ring" role="img" aria-label="'+e(f'{good} recent, {warn} need attention, {total-good-warn} not reporting')+'" data-good-end="'+str(good_pct)+'" data-warn-end="'+str(known_pct)+'"><div><strong>'+str(total)+'</strong><small>Appliances</small></div></div><div class="health-legend">'+bars+'</div></div></section>'
 
+def update_link(label="Update appliances",cls="primary",**params):
+    return f'<a class="button {cls}" href="{e(url("overview",updates=1,**params))}#appliance-updates">{e(label)}</a>'
+
+def update_panel(db,csrf,params):
+    candidates=maintenance_requests.update_candidates(db)
+    ready=sum(c["eligible"] for c in candidates)
+    expanded=params.get("updates")=="1"
+    body=[f'<section class="update-panel" id="appliance-updates"><details {"open" if expanded else ""}><summary><strong>Appliance updates</strong> <span class="chip good">{ready} <span>ready</span></span></summary>',
+          '<p class="muted">Each appliance checks and installs its latest compatible approved application updates. Local owner approval may be required. Requests expire after 30 minutes if not claimed.</p>']
+    if all(re.fullmatch(r"[0-9]{1,10}",params.get(k,"")) for k in ("queued","skipped")):
+        body.append(f'<div class="notice" role="status"><strong>{e(params["queued"])} <span>queued</span> · {e(params["skipped"])} <span>skipped</span></strong><p class="muted">Queued requests are not completed installations.</p></div>')
+    if candidates:
+        body.append('<form id="bulk-update-form" method="post" action="/bulk-update">'+form_token(csrf)+'<div class="update-list">')
+        for c in candidates:
+            checked=c["eligible"] and str(c["id"])==params.get("id")
+            body.append(f'<label class="update-appliance"><input type="checkbox" name="appliance" value="{c["id"]}" {"checked" if checked else ""} {"disabled" if not c["eligible"] else ""}><span class="update-client"><strong>{e(c["client"])}</strong><small>{e(c["location"])}</small></span>{chip(c["eligibility"],"good" if c["eligible"] else "warning")}</label>')
+        body.append('</div><div class="actions update-actions"><button type="submit" class="secondary" name="scope" value="selected" '+('disabled' if not ready else '')+'>Update selected</button><button type="submit" class="primary" name="scope" value="all" '+('disabled' if not ready else '')+'>Update all</button></div><p class="muted">Update all includes every currently eligible appliance, even if unchecked. Unavailable appliances are skipped.</p></form>')
+    else:
+        body.append('<p class="muted">No registered appliances yet.</p>')
+    body.append('<div class="update-history"><div class="section-head"><h3>Update activity</h3>'+update_link("Refresh status","secondary")+'</div>')
+    jobs=maintenance_requests.update_history(db)
+    if not jobs:body.append('<p class="muted">No update requests yet.</p>')
+    for job in jobs:
+        state=job["display_state"]
+        tone="good" if state=="succeeded" else "danger" if state in ("failed","rejected") else "warning" if state in ("pending","unknown","expired") else "neutral"
+        title={"vendor-update":"Application updates","package-update":"Approved release","check-updates":"Check for updates"}[job["operation"]]
+        body.append(f'<article class="request-card"><div class="history"><div><strong>{e(job["client"])}</strong><p><span>{e(title)}</span> · {e(job["target"] or "—")}</p></div>{chip(state.title(),tone)}</div><p class="muted">{e(job["created"])}</p>')
+        if job["result"]:body.append('<p>'+e(json.loads(job["result"])["summary"])+'</p>')
+        if state=="pending":body.append(post(csrf,"/bulk-update-cancel","Cancel request",{"id":job["appliance"],"request":job["id"]}))
+        body.append('</article>')
+    return "".join(body)+"</div></details></section>"
+
 def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
-    params=params or {};rows=list(db.execute("SELECT * FROM appliances WHERE removed IS NULL ORDER BY client COLLATE NOCASE"))
+    params=params or {}
+    if view=="rollouts":view="overview";params={**params,"updates":"1"}
+    rows=list(db.execute("SELECT * FROM appliances WHERE removed IS NULL ORDER BY client COLLATE NOCASE"))
     reports={r["appliance"]:r for r in db.execute("SELECT * FROM device_health")}
     agents={r["appliance"]:r for r in db.execute("SELECT * FROM fleet_agents WHERE appliance IS NOT NULL")}
     for aid,agent in agents.items():
@@ -135,7 +169,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     stats=[health(reports.get(r["id"])) for r in rows]
     updates=sum(bool(d and d.get("updates")=="review_available") for d,_,_ in stats)
     attention=sum(t=="warning" for _,_,t in stats)
-    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("hardware","Hardware","▦"),("rollouts","Rollouts","↗"),("settings","Settings","⚙")]
+    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("hardware","Hardware","▦"),("settings","Settings","⚙")]
     nav_icons={'overview': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M19 21H5C4.44772 21 4 20.5523 4 20V11L1 11L11.3273 1.6115C11.7087 1.26475 12.2913 1.26475 12.6727 1.6115L23 11L20 11V20C20 20.5523 19.5523 21 19 21ZM6 19H18V9.15745L12 3.7029L6 9.15745V19Z"></path></svg>', 'appliances': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M5 11H19V5H5V11ZM21 4V20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V4C3 3.44772 3.44772 3 4 3H20C20.5523 3 21 3.44772 21 4ZM19 13H5V19H19V13ZM7 15H10V17H7V15ZM7 7H10V9H7V7Z"></path></svg>', 'discovery': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12.5065 3.62326L11.4835 5.39501C8.57378 4.51629 5.96968 4.94531 5.07207 6.50001C3.89477 8.53915 5.86239 12.1524 9.75027 14.3971C13.6382 16.6418 17.7512 16.5392 18.9285 14.5C19.8261 12.9453 18.8956 10.4756 16.6797 8.39501L17.7026 6.62326C20.7847 9.33196 22.1654 12.8934 20.6605 15.5C18.8003 18.7221 13.4717 18.8551 8.75027 16.1292C4.0289 13.4033 1.47976 8.72208 3.34002 5.50001C4.84492 2.89344 8.61964 2.30849 12.5065 3.62326ZM15.8842 1.77277L17.6163 2.77277L12.6163 11.433L10.8842 10.433L15.8842 1.77277ZM6.73233 20H17.0003V22H5.01761C4.94008 22.0014 4.86194 21.9938 4.78481 21.9768C4.77025 21.9735 4.7558 21.97 4.74147 21.9662C4.6589 21.944 4.57784 21.9108 4.50028 21.866C4.47106 21.8492 4.44301 21.831 4.41616 21.8118C4.30161 21.7292 4.20524 21.623 4.1342 21.5003C4.06328 21.3772 4.01939 21.2404 4.00518 21.0997C4.00446 21.0924 4.00381 21.085 4.00325 21.0777C3.98786 20.883 4.02924 20.6819 4.13425 20.5L6.38425 16.6029L8.1163 17.6029L6.73233 20Z"></path></svg>', 'hardware': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M4.50772 2.87597C4.57028 2.37554 4.99568 2 5.5 2H18.5C19.0043 2 19.4297 2.37554 19.4923 2.87597L20.9923 14.876C20.9974 14.9171 21 14.9585 21 15V21C21 21.5523 20.5523 22 20 22H4C3.44772 22 3 21.5523 3 21V15C3 14.9585 3.00258 14.9171 3.00772 14.876L4.50772 2.87597ZM6.38278 4L5.13278 14H18.8672L17.6172 4H6.38278ZM19 16H5V20H19V16ZM15 17H17V19H15V17ZM13 17H11V19H13V17Z"></path></svg>', 'rollouts': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12 12.5858L16.2426 16.8284L14.8284 18.2426L13 16.415V22H11V16.413L9.17157 18.2426L7.75736 16.8284L12 12.5858ZM12 2C15.5934 2 18.5544 4.70761 18.9541 8.19395C21.2858 8.83154 23 10.9656 23 13.5C23 16.3688 20.8036 18.7246 18.0006 18.9776L18.0009 16.9644C19.6966 16.7214 21 15.2629 21 13.5C21 11.567 19.433 10 17.5 10C17.2912 10 17.0867 10.0183 16.8887 10.054C16.9616 9.7142 17 9.36158 17 9C17 6.23858 14.7614 4 12 4C9.23858 4 7 6.23858 7 9C7 9.36158 7.03838 9.7142 7.11205 10.0533C6.91331 10.0183 6.70879 10 6.5 10C4.567 10 3 11.567 3 13.5C3 15.2003 4.21241 16.6174 5.81986 16.934L6.00005 16.9646L6.00039 18.9776C3.19696 18.7252 1 16.3692 1 13.5C1 10.9656 2.71424 8.83154 5.04648 8.19411C5.44561 4.70761 8.40661 2 12 2Z"></path></svg>', 'settings': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M2.21232 14.0601C1.91928 12.6755 1.93115 11.2743 2.21316 9.94038C3.32308 10.0711 4.29187 9.7035 4.60865 8.93871C4.92544 8.17392 4.50032 7.22896 3.62307 6.53655C4.3669 5.3939 5.34931 4.39471 6.53554 3.62289C7.228 4.50059 8.17324 4.92601 8.93822 4.60914C9.7032 4.29227 10.0708 3.32308 9.93979 2.21281C11.3243 1.91977 12.7255 1.93164 14.0595 2.21364C13.9288 3.32356 14.2964 4.29235 15.0612 4.60914C15.8259 4.92593 16.7709 4.5008 17.4633 3.62356C18.606 4.36739 19.6052 5.3498 20.377 6.53602C19.4993 7.22849 19.0739 8.17373 19.3907 8.93871C19.7076 9.70369 20.6768 10.0713 21.7871 9.94028C22.0801 11.3248 22.0682 12.726 21.7862 14.06C20.6763 13.9293 19.7075 14.2969 19.3907 15.0616C19.0739 15.8264 19.4991 16.7714 20.3763 17.4638C19.6325 18.6064 18.6501 19.6056 17.4638 20.3775C16.7714 19.4998 15.8261 19.0743 15.0612 19.3912C14.2962 19.7081 13.9286 20.6773 14.0596 21.7875C12.675 22.0806 11.2738 22.0687 9.93989 21.7867C10.0706 20.6768 9.70301 19.708 8.93822 19.3912C8.17343 19.0744 7.22848 19.4995 6.53606 20.3768C5.39341 19.633 4.39422 18.6506 3.62241 17.4643C4.5001 16.7719 4.92552 15.8266 4.60865 15.0616C4.29179 14.2967 3.32259 13.9291 2.21232 14.0601ZM3.99975 12.2104C5.09956 12.5148 6.00718 13.2117 6.45641 14.2963C6.90564 15.3808 6.75667 16.5154 6.19421 17.5083C6.29077 17.61 6.38998 17.7092 6.49173 17.8056C7.4846 17.2432 8.61912 17.0943 9.70359 17.5435C10.7881 17.9927 11.485 18.9002 11.7894 19.9999C11.9295 20.0037 12.0697 20.0038 12.2099 20.0001C12.5143 18.9003 13.2112 17.9927 14.2958 17.5435C15.3803 17.0942 16.5149 17.2432 17.5078 17.8057C17.6096 17.7091 17.7087 17.6099 17.8051 17.5081C17.2427 16.5153 17.0938 15.3807 17.543 14.2963C17.9922 13.2118 18.8997 12.5149 19.9994 12.2105C20.0032 12.0704 20.0033 11.9301 19.9996 11.7899C18.8998 11.4856 17.9922 10.7886 17.543 9.70407C17.0937 8.61953 17.2427 7.48494 17.8052 6.49204C17.7086 6.39031 17.6094 6.2912 17.5076 6.19479C16.5148 6.75717 15.3803 6.9061 14.2958 6.4569C13.2113 6.0077 12.5144 5.10016 12.21 4.00044C12.0699 3.99666 11.9297 3.99659 11.7894 4.00024C11.4851 5.10005 10.7881 6.00767 9.70359 6.4569C8.61904 6.90613 7.48446 6.75715 6.49155 6.1947C6.38982 6.29126 6.29071 6.39047 6.19431 6.49222C6.75668 7.48509 6.90561 8.61961 6.45641 9.70407C6.00721 10.7885 5.09967 11.4855 3.99995 11.7899C3.99617 11.93 3.9961 12.0702 3.99975 12.2104ZM11.9997 15.0002C10.3428 15.0002 8.99969 13.657 8.99969 12.0002C8.99969 10.3433 10.3428 9.00018 11.9997 9.00018C13.6565 9.00018 14.9997 10.3433 14.9997 12.0002C14.9997 13.657 13.6565 15.0002 11.9997 15.0002ZM11.9997 13.0002C12.552 13.0002 12.9997 12.5525 12.9997 12.0002C12.9997 11.4479 12.552 11.0002 11.9997 11.0002C11.4474 11.0002 10.9997 11.4479 10.9997 12.0002C10.9997 12.5525 11.4474 13.0002 11.9997 13.0002Z"></path></svg>'}
     current="appliances" if view in ("device","edit","add") else view
     body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><nav aria-label="Main navigation">']
@@ -148,10 +182,60 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append(f'<div class="heading"><div><div class="eyebrow">{e(k)}</div><h1>{e(title)}</h1><p>{e(desc)}</p></div><div class="actions">{actions}</div></div>')
     def empty(title,desc,action=""):
         body.append(f'<div class="empty"><div class="empty-icon">◇</div><h3>{e(title)}</h3><p>{e(desc)}</p>{action}</div>')
+    def legacy_updates():
+        body.append('<details id="advanced-release-requests" class="legacy-updates"'+(' open' if params.get("advanced")=="1" else '')+'><summary>Advanced release requests</summary>')
+        body.append(section_start('plan','Plan an exact release','↗','purple')+'<p class="muted">Planning only. No update has been installed by this action.</p><form method="post" action="/queue" class="filters">'+form_token(csrf)+field("release","Approved release tag","","text",True)+'<label class="field"><span>Appliance scope</span><select name="target"><option value="">All eligible appliances</option>')
+        for r in rows:
+            if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(f'<option value="{r["id"]}">{e(r["client"])}</option>')
+        body.append('</select></label><button class="primary">Plan release</button></form></section><section><h2>Release history</h2>')
+        plans=list(db.execute("""SELECT rollout.*,appliances.client,CASE WHEN maintenance_requests.state='pending' AND maintenance_requests.expires<=?
+                                      THEN 'expired' ELSE maintenance_requests.state END AS verification_state,
+                                 maintenance_requests.available,maintenance_requests.result,
+                                 CASE WHEN install.state='pending' AND install.expires<=? THEN 'expired'
+                                      ELSE install.state END AS installation_state,
+                                 install.result AS installation_result
+                                 FROM rollout JOIN appliances ON appliances.id=rollout.appliance
+                                 LEFT JOIN maintenance_requests ON maintenance_requests.id=rollout.verification
+                                 LEFT JOIN maintenance_requests AS install ON install.id=rollout.installation
+                                 WHERE appliances.removed IS NULL ORDER BY rollout.id DESC""",
+                              (dt.datetime.now(dt.timezone.utc).isoformat(),)*2))
+        if not plans:empty("No release plans","Choose an approved release to create a plan.")
+        if any(r['status']=='planned' and re.fullmatch('[0-9a-f]{40}',r['release']) and
+               r['verification_state'] not in ('pending','claimed','succeeded') for r in plans):
+            body.append('<form id="verify-selected" method="post" action="/verify-rollout" class="filters">'+form_token(csrf)+
+                        '<label class="field"><span>Verify after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
+                        '<button class="primary">Request verification for selected plans</button></form>')
+
+        if any(r['status']=='planned' and maintenance_requests.PACKAGE_TAG.fullmatch(r['release'])
+               and r['installation_state'] not in ('pending','claimed','succeeded') for r in plans):
+            body.append('<form id="install-selected" method="post" action="/install-rollout" class="filters">'+form_token(csrf)+
+                        '<label class="field"><span>Install after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
+                        '<button class="primary">Request installation for selected plans</button></form>')
+        for r in plans:
+            body.append(f'<div class="history"><div><strong>{e(r["client"])}</strong><p>{e(r["release"])} · {e(r["created"])}</p></div>{chip(r["status"])}</div>')
+            installed=r['installation_state']
+            if installed:
+                result=json.loads(r['installation_result'])['summary'] if r['installation_result'] else ''
+                body.append('<p>Installation: '+e(installed)+((' · '+e(result)) if result else '')+'</p>')
+            if r['status']=='planned' and maintenance_requests.PACKAGE_TAG.fullmatch(r['release']) and installed not in ('pending','claimed','succeeded'):
+                body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="install-selected"> Select installation for {e(r["client"])}</label>')
+            state=r['verification_state']
+            if state:
+                result=json.loads(r['result'])['summary'] if r['result'] else ''
+                body.append('<p>Verification: '+e(state)+((' · '+e(r['available'])) if r['available'] else '')+
+                            ((' · '+e(result)) if result else '')+'</p>')
+            if r['status']=='planned' and state not in ('claimed','succeeded') and installed not in ('claimed','succeeded'):
+                if re.fullmatch('[0-9a-f]{40}',r['release']) and state!='pending':
+                    body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="verify-selected"> Select verification for {e(r["client"])}</label>')
+                body.append(post(csrf,"/cancel-rollout","Cancel",{"id":r["id"]}))
+        body.append('</section>')
+        body.append("</details>")
     if view=="overview":
-        heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
+        heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",update_link()+link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
         body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts","▣","blue")+metric("Active support plans",active,"Based on sale date","✓","good")+metric("Updates reported",updates,"From received health reports","↗","purple")+metric("Needs attention",attention,"Warnings or stale reports","!","warning" if attention else "good")+'</div>')
-        body.append('<div class="overview-insights">'+fleet_health_overview(stats)+'<section class="overview-workflows"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Release management</h2><p class="muted">Plan approved updates without executing remote commands.</p>'+link("Open rollouts","rollouts")+'</div></section></div>')
+        body.append('<div class="overview-insights">'+fleet_health_overview(stats)+'<section class="overview-workflows"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Software updates</h2><p class="muted">Request the latest compatible updates for your appliances.</p>'+update_link(cls="secondary")+'</div></section></div>')
+        body.append(update_panel(db,csrf,params))
+        legacy_updates()
         body.append('<section class="inventory-panel"><div class="section-head"><div><h2>Appliances</h2><p>Recent customer records and reported health.</p></div>'+link("View all","appliances")+'</div>')
         if rows:body.append(inventory_overview(rows[:6],reports,remaining))
         else:empty("Your fleet starts here","Discover an authorized appliance over SSH, or add your first customer manually.",link("Add first appliance","add","primary"))
@@ -164,7 +248,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append('</select></label><button class="secondary">Filter</button></form>')
         manual=list(db.execute("SELECT * FROM registration_drafts ORDER BY updated DESC"))
         if manual:
-            body.append('<section><h2>Registration drafts</h2><p class="muted">Incomplete records are not counted as sold appliances or eligible for rollouts.</p>')
+            body.append('<section><h2>Registration drafts</h2><p class="muted">Incomplete records are not counted as sold appliances or eligible for updates.</p>')
             for d in manual:
                 p=json.loads(d["payload"]);body.append(f'<div class="history"><div><strong>{e(p.get("client") or p.get("host") or "Untitled draft")}</strong><p>{e(d["updated"])}</p></div>{link("Resume","add",form_draft=d["id"])}{post(csrf,"/discard-draft","Discard",{"id":d["id"]})}</div>')
             body.append("</section>")
@@ -265,7 +349,6 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         if direct:
             body.append('<details><summary>Direct SSH command</summary><code id="ssh-command">'+e(ssh_command(r))+'</code><div class="actions"><button type="button" class="secondary copy-command" data-copy="ssh-command">Copy SSH command</button>')
             if r["host"].startswith("jobbi-client-"):body.append(post(csrf,"/scan","Run SSH discovery check",{"target":r["host"]}))
-            if remaining(r["sold"],r["support"])[1]>=0:body.append(link("Plan update","rollouts",id=r["id"]))
             body.append('</div></details>')
         else:body.append('<p class="muted"><strong>Not configured.</strong> Use Cross-network SSH support above.</p>')
         if r["id"] in agents:
@@ -276,6 +359,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append('</section>')
         body.append(section_start('maintenance','Remote maintenance requests','⚙','purple')+'<p class="muted">Owner Tools runs permitted routine requests under a current customer grant. Other requests require individual approval. Customers can revoke the grant at any time. Requests expire 30 minutes after becoming available.</p>')
         if agent and not agent["revoked"] and r["consent"]:
+            body.append('<div class="actions">'+update_link("Update appliance",id=r["id"])+'</div>')
             body.append('<form method="post" action="/maintenance-request" class="filters maintenance-form">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Operation</span><select name="operation">'+''.join('<option value="'+e(op)+'">'+e(op.replace('-',' ').title())+'</option>' for op in sorted(maintenance_requests.OPERATIONS))+'</select></label><label class="field"><span>Target application or service</span><select name="target"><option value="">Not applicable</option><optgroup label="Services">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.SERVICES))+'</optgroup><optgroup label="Application groups">'+''.join('<option>'+e(x)+'</option>' for x in sorted(maintenance_requests.GROUPS))+'</optgroup></select></label><label class="field"><span>Exact revision or package tag</span><input name="revision" maxlength="40"></label><label class="field"><span>Schedule for later (UTC, optional)</span><input type="datetime-local" name="scheduled"></label><button class="primary">Request maintenance</button></form>')
             history=maintenance_requests.history(db,agent["id"])
             latest_host=next((job["id"] for job in history if job["operation"].startswith("host-")),None)
@@ -308,55 +392,6 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             body.append('<div class="cards">')
             for d in drafts:body.append(f'<article class="appliance"><div class="card-head"><div class="device-icon" aria-hidden="true">▣</div><div class="grow"><h3>{e(d["hostname"])}</h3><p>{e(d["alias"])}</p></div>{chip("Draft")}</div><p>Release: {e(d["release"][:12])}</p><div class="chips">{"".join(service_chip(x) for x in d["services"].split(", ") if x)}</div><p class="muted">Last discovered {e(d["seen"])}</p><div class="actions">{link("Complete customer record","add","primary",draft=d["alias"])}{post(csrf,"/agent-revoke","Revoke agent",{"agent":d["alias"][6:]}) if d["alias"].startswith("agent-") else post(csrf,"/dismiss","Dismiss",{"alias":d["alias"]})}</div></article>')
             body.append('</div>')
-        body.append('</section>')
-    elif view=="rollouts":
-        heading("FLEET / RELEASES","Rollouts","Plan individual or fleet-wide releases for authorized devices under active support.")
-        target=params.get("id","")
-        if target and not any(str(r["id"])==target and r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0 for r in rows):raise ValueError("Appliance is not eligible")
-        body.append(section_start('plan','Plan an update','↗','purple')+'<p class="muted">Planning only. No update has been installed by this action.</p><form method="post" action="/queue" class="filters">'+form_token(csrf)+field("release","Approved release tag","","text",True)+'<label class="field"><span>Appliance scope</span><select name="target"><option value="">All eligible appliances</option>')
-        for r in rows:
-            if r["consent"] and r["host"] and remaining(r["sold"],r["support"])[1]>=0:body.append(f'<option value="{r["id"]}" {"selected" if str(r["id"])==target else ""}>{e(r["client"])}</option>')
-        body.append('</select></label><button class="primary">Plan release</button></form></section><section><h2>Rollout history</h2>')
-        plans=list(db.execute("""SELECT rollout.*,appliances.client,CASE WHEN maintenance_requests.state='pending' AND maintenance_requests.expires<=?
-                                      THEN 'expired' ELSE maintenance_requests.state END AS verification_state,
-                                 maintenance_requests.available,maintenance_requests.result,
-                                 CASE WHEN install.state='pending' AND install.expires<=? THEN 'expired'
-                                      ELSE install.state END AS installation_state,
-                                 install.result AS installation_result
-                                 FROM rollout JOIN appliances ON appliances.id=rollout.appliance
-                                 LEFT JOIN maintenance_requests ON maintenance_requests.id=rollout.verification
-                                 LEFT JOIN maintenance_requests AS install ON install.id=rollout.installation
-                                 WHERE appliances.removed IS NULL ORDER BY rollout.id DESC""",
-                              (dt.datetime.now(dt.timezone.utc).isoformat(),)*2))
-        if not plans:empty("No rollout plans","Choose an approved release to create a plan.")
-        if any(r['status']=='planned' and re.fullmatch('[0-9a-f]{40}',r['release']) and
-               r['verification_state'] not in ('pending','claimed','succeeded') for r in plans):
-            body.append('<form id="verify-selected" method="post" action="/verify-rollout" class="filters">'+form_token(csrf)+
-                        '<label class="field"><span>Verify after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
-                        '<button class="primary">Request verification for selected plans</button></form>')
-
-        if any(r['status']=='planned' and maintenance_requests.PACKAGE_TAG.fullmatch(r['release'])
-               and r['installation_state'] not in ('pending','claimed','succeeded') for r in plans):
-            body.append('<form id="install-selected" method="post" action="/install-rollout" class="filters">'+form_token(csrf)+
-                        '<label class="field"><span>Install after (UTC, optional)</span><input type="datetime-local" name="scheduled"></label>'+
-                        '<button class="primary">Request installation for selected plans</button></form>')
-        for r in plans:
-            body.append(f'<div class="history"><div><strong>{e(r["client"])}</strong><p>{e(r["release"])} · {e(r["created"])}</p></div>{chip(r["status"])}</div>')
-            installed=r['installation_state']
-            if installed:
-                result=json.loads(r['installation_result'])['summary'] if r['installation_result'] else ''
-                body.append('<p>Installation: '+e(installed)+((' · '+e(result)) if result else '')+'</p>')
-            if r['status']=='planned' and maintenance_requests.PACKAGE_TAG.fullmatch(r['release']) and installed not in ('pending','claimed','succeeded'):
-                body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="install-selected"> Select installation for {e(r["client"])}</label>')
-            state=r['verification_state']
-            if state:
-                result=json.loads(r['result'])['summary'] if r['result'] else ''
-                body.append('<p>Verification: '+e(state)+((' · '+e(r['available'])) if r['available'] else '')+
-                            ((' · '+e(result)) if result else '')+'</p>')
-            if r['status']=='planned' and state not in ('claimed','succeeded') and installed not in ('claimed','succeeded'):
-                if re.fullmatch('[0-9a-f]{40}',r['release']) and state!='pending':
-                    body.append(f'<label><input type="checkbox" name="id" value="{r["id"]}" form="verify-selected"> Select verification for {e(r["client"])}</label>')
-                body.append(post(csrf,"/cancel-rollout","Cancel",{"id":r["id"]}))
         body.append('</section>')
     elif view=="settings":
         heading("FLEET / CONFIGURATION","Settings","Set default customer coverage and configure private discovery.")

@@ -45,15 +45,15 @@ class OriginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch.object(fleet,"ROOT",Path(tmp)),patch.object(fleet,"ORIGINS",fleet.allowed_origins(origin)),patch.object(fleet,"AUTH",auth,create=True):
             server=fleet.http.server.ThreadingHTTPServer(("127.0.0.1",0),fleet.Handler)
             worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
-            def request(method,host,source=None):
+            def request(method,host,source=None,path=None,fields=None):
                 c=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
                 headers={"Host":host,"Authorization":auth.decode()}
                 body=None
                 if method=="POST":
                     headers.update({"Origin":source,"Content-Type":"application/x-www-form-urlencoded"})
-                    body="csrf="+fleet.CSRF+"&release=v1.0"
+                    body="csrf="+fleet.CSRF+"&"+(fields or "release=v1.0")
                 try:
-                    c.request(method,"/queue" if method=="POST" else "/",body,headers)
+                    c.request(method,path or ("/queue" if method=="POST" else "/"),body,headers)
                     r=c.getresponse();r.read();return r.status
                 finally:c.close()
             try:
@@ -62,6 +62,12 @@ class OriginTests(unittest.TestCase):
                 self.assertEqual(request("POST","node.example.ts.net:8795",origin),303)
                 self.assertEqual(request("POST","node.example.ts.net:8795",fleet.ORIGIN),403)
                 self.assertEqual(request("POST","127.0.0.1:8795",origin),403)
+                self.assertEqual(request("GET","node.example.ts.net:8795",path="/?view=rollouts"),303)
+                self.assertEqual(request("POST","node.example.ts.net:8795",origin,path="/bulk-update",fields="scope=all"),303)
+                self.assertEqual(request("POST","node.example.ts.net:8795",fleet.ORIGIN,path="/bulk-update",fields="scope=all"),403)
+                self.assertEqual(request("POST","node.example.ts.net:8795",origin,path="/bulk-update",fields="scope=selected"),400)
+                self.assertEqual(request("POST","node.example.ts.net:8795",origin,path="/bulk-update",fields="scope=selected&appliance=999"),400)
+
             finally:server.shutdown();server.server_close();worker.join()
 
 class RemovalTests(unittest.TestCase):

@@ -227,3 +227,9 @@ key, checks the current assignment, and opens `sudo -n -i` on the appliance.
 Connection attempts and command exit status are listed in Fleet; these are not
 a complete audit of remote commands or all SSH clients. Existing manual keys
 stay on their original technician workstation. Owners can revoke at any time.
+
+### Overview: update several appliances
+
+Open **Overview → Update appliances**, select individual eligible devices or use **Update all**. Fleet queues a separate authenticated `vendor-update:all` maintenance request for each selected device. All means every currently eligible registered appliance (including unchecked ones); revoked, unauthorized, unenrolled, expired and busy agents are skipped. The existing device updater selects compatible approved application releases and verified stable vendor updates, rather than pulling arbitrary repository commits. Appliances may require local owner approval; unclaimed requests expire after 30 minutes. The activity list distinguishes pending, claimed, succeeded, failed, cancelled, rejected, expired and unknown results. An update request is not proof of installation. Exact release planning and historical verification remain under **Advanced release requests**. Signed host-management updates and reboots are separate.
+
+Software update requests use the existing enrollment and owner consent rules, without an active paid support requirement. Support/warranty dates are recorded separately and this does not extend those agreements or certify indefinite compatibility.

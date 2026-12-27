@@ -46,6 +46,70 @@ def queue(db,rid,op,target,scheduled=None):
                (ident,agent,op,target,now.isoformat(),(available+dt.timedelta(minutes=30)).isoformat(),
                 'pending',now.isoformat(),available.isoformat()))
     return ident
+def update_candidates(db):
+    """Read the live registry and report why each active appliance can/cannot be updated.
+    Remote software updates use the same enrollment/consent as individual requests,
+    independent of the customer's separately recorded hands-on support term.
+    """
+    now=enrollment.now()
+    candidates=[]
+    for row in db.execute("""SELECT a.id,a.client,a.location,a.consent,
+                             f.id AS agent,f.revoked,f.expires
+                             FROM appliances a LEFT JOIN fleet_agents f ON f.appliance=a.id
+                             WHERE a.removed IS NULL ORDER BY a.client COLLATE NOCASE,a.id"""):
+        candidate=dict(row)
+        reason='Ready'
+        if not row['consent']:reason='Remote access not authorized'
+        elif not row['agent']:reason='Not enrolled'
+        elif row['revoked']:reason='Enrollment revoked'
+        elif dt.datetime.fromisoformat(row['expires'])<=now:reason='Credential expired'
+        else:
+            active=db.execute("""SELECT operation,state FROM maintenance_requests WHERE agent=?
+                AND ((state='pending' AND expires>?) OR (state='claimed' AND updated>?))
+                ORDER BY created DESC LIMIT 1""",(row['agent'],now.isoformat(),(now-dt.timedelta(hours=6)).isoformat())).fetchone()
+            if active:reason='Maintenance already queued' if active['state']=='pending' else 'Maintenance in progress'
+        candidate['eligibility']=reason
+        candidate['eligible']=reason=='Ready'
+        candidates.append(candidate)
+    return candidates
+
+def bulk_update(db,scope,ids):
+    """Queue one bounded, idempotency-guarded update-all request per chosen device.
+    Call in an immediate transaction. No arbitrary remote commands or raw Git pulls.
+    """
+    if scope not in ('selected','all') or (scope=='selected' and (not ids or len(set(ids))!=len(ids))):
+        raise ValueError('Choose appliances or update all')
+    db.execute("SAVEPOINT bulk_update")
+    try:
+        candidates=update_candidates(db)
+        by_id={c['id']:c for c in candidates}
+        if scope=='selected' and not set(ids)<=set(by_id):
+            raise ValueError('Unknown appliance')
+        chosen=candidates if scope=='all' else [by_id[rid] for rid in ids]
+        queued=0
+        for device in chosen:
+            if not device['eligible']:continue
+            queue(db,device['id'],'vendor-update','all')
+            queued+=1
+        return queued,len(chosen)-queued
+    except Exception:
+        db.execute("ROLLBACK TO bulk_update")
+        raise
+    finally:
+        db.execute("RELEASE bulk_update")
+
+def update_history(db,limit=40):
+    now=enrollment.now()
+    return db.execute("""SELECT m.*,a.id AS appliance,a.client,
+                 CASE WHEN m.state='pending' AND m.expires<=? THEN 'expired'
+                      WHEN m.state='claimed' AND m.updated<=? THEN 'unknown'
+                      ELSE m.state END AS display_state
+                 FROM maintenance_requests m JOIN fleet_agents f ON f.id=m.agent
+                 JOIN appliances a ON a.id=f.appliance
+                 WHERE a.removed IS NULL AND m.operation IN ('vendor-update','package-update','check-updates')
+                 ORDER BY m.created DESC,m.id DESC LIMIT ?""",
+                 (now.isoformat(),(now-dt.timedelta(hours=6)).isoformat(),limit)).fetchall()
+
 def history(db,agent):
     expire(db,agent)
     return db.execute('SELECT * FROM maintenance_requests WHERE agent=? ORDER BY created DESC LIMIT 20',(agent,)).fetchall()

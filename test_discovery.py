@@ -30,5 +30,5 @@ class DiscoveryTests(unittest.TestCase):
     def test_sections(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(fleet,"ROOT",Path(tmp)):
             with fleet.connect() as db:
-                for view,title in [("overview","Your fleet at a glance"),("appliances","Search inventory"),("discovery","Scan reachable appliances"),("rollouts","Plan an update"),("settings","Coverage defaults"),("add","Installed services")]:
+                for view,title in [("overview","Your fleet at a glance"),("appliances","Search inventory"),("discovery","Scan reachable appliances"),("overview","Update appliances"),("settings","Coverage defaults"),("add","Installed services")]:
                     self.assertIn(title,fleet.page(db,view))

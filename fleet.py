@@ -180,6 +180,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if parsed.path!="/":self.send(404);return
         try:
             params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items() if not k.startswith("_")}
+            if params.get("view")=="rollouts":
+                self.send(303,headers=[("Location","/?view=overview&updates=1#appliance-updates")]);return
             with connect() as db:self.send(200,page(db,params.get("view","overview"),params))
         except ValueError:self.send(404,"Unknown page or appliance.")
 
@@ -190,7 +192,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             length=int(self.headers.get("Content-Length","0"))
             if not 0<length<=16000:raise ValueError()
             if self.headers.get("Content-Type","").split(";")[0]!="application/x-www-form-urlencoded":raise ValueError()
-            f=parse_qs(self.rfile.read(length).decode(),keep_blank_values=True,max_num_fields=50)
+            f=parse_qs(self.rfile.read(length).decode(),keep_blank_values=True,max_num_fields=1000 if self.path=="/bulk-update" else 50)
             if not hmac.compare_digest(f.get("csrf",[""])[0],CSRF):self.send(403);return
             with connect() as db:
                 if self.path=="/save" and f.get("intent")==["draft"]:
@@ -230,6 +232,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             enrollment.attach(db,alias,cur.lastrowid)
                             db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
+                elif self.path=="/bulk-update":
+                    if set(f)-{"csrf","scope","appliance"} or len(f.get("scope",[]))!=1:
+                        raise ValueError("Invalid update selection")
+                    scope=f["scope"][0]
+                    selected=f.get("appliance",[]) if scope=="selected" else []
+                    if not all(re.fullmatch("[0-9]{1,12}",v) for v in selected):
+                        raise ValueError("Invalid appliance")
+                    db.execute("BEGIN IMMEDIATE")
+                    queued,skipped=maintenance_requests.bulk_update(db,scope,[int(v) for v in selected])
+                    db.commit()
+                    self.send(303,headers=[("Location",f"/?view=overview&updates=1&queued={queued}&skipped={skipped}#appliance-updates")]);return
+                elif self.path=="/bulk-update-cancel":
+                    db.execute("BEGIN IMMEDIATE")
+                    ident=f.get("request",[""])[0]
+                    rid=int(f.get("id",[""])[0])
+                    if not db.execute("SELECT 1 FROM maintenance_requests WHERE id=? AND operation IN ('vendor-update','package-update','check-updates')",(ident,)).fetchone():
+                        raise ValueError("Unknown update request")
+                    maintenance_requests.cancel(db,rid,ident)
+                    db.commit()
+                    self.send(303,headers=[("Location","/?view=overview&updates=1#appliance-updates")]);return
                 elif self.path in ("/maintenance-request","/maintenance-cancel"):
                     db.execute("BEGIN IMMEDIATE")
                     rid=int(f.get("id",[""])[0])
@@ -314,7 +336,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if not 0<=value<=120:raise ValueError("Invalid coverage")
                         db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"rollouts","/cancel-rollout":"rollouts","/verify-rollout":"rollouts","/install-rollout":"rollouts","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
+            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"overview&advanced=1#advanced-release-requests","/cancel-rollout":"overview&advanced=1#advanced-release-requests","/verify-rollout":"overview&advanced=1#advanced-release-requests","/install-rollout":"overview&advanced=1#advanced-release-requests","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():

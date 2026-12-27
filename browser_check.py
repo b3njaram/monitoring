@@ -23,10 +23,31 @@ with sync_playwright() as p:
         for appearance in ("Light","Dark","Auto"):
             page.locator("#theme-toggle").click()
             assert appearance in page.locator("#theme-toggle").inner_text()
-        for name in ("Overview","Appliances","Discovery","Hardware","Rollouts","Settings"):
+        for name in ("Overview","Appliances","Discovery","Hardware","Settings"):
             assert page.get_by_role("link",name=name,exact=True).first.is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overview overflow at {width}"
         page.screenshot(path=str(out/f"overview-{width}.png"),full_page=True)
+        assert page.get_by_role("link",name="Rollouts",exact=True).count()==0
+        page.locator(".heading").get_by_role("link",name="Update appliances").click()
+        assert page.locator("#appliance-updates details").get_attribute("open") is not None
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Update picker overflow at {width}"
+        fixture_id=os.environ.get("FLEET_BROWSER_MAINTENANCE_ID")
+        if fixture_id:
+            check=page.locator(f'#bulk-update-form input[name="appliance"][value="{fixture_id}"]')
+            assert page.get_by_role("button",name="Update selected").is_disabled()
+            check.check()
+            page.get_by_role("button",name="Update selected").click()
+            assert "1 queued" in page.locator("#appliance-updates [role=status]").inner_text()
+            assert page.get_by_role("button",name="Update all",exact=True).is_disabled()
+            page.locator("#appliance-updates").get_by_role("button",name="Cancel request").click()
+            page.get_by_role("button",name="Update all",exact=True).click()
+            assert "1 queued" in page.locator("#appliance-updates [role=status]").inner_text()
+            page.locator("#appliance-updates").get_by_role("button",name="Cancel request").click()
+        page.locator("#language-toggle").click()
+        assert page.get_by_role("button",name="Actualizar todos",exact=True).is_visible()
+        page.locator("#language-toggle").click()
+        page.screenshot(path=str(out/f"updates-{width}.png"),full_page=True)
+
         page.get_by_role("link",name="+ Add appliance").click()
         page.locator(".wizard-progress").wait_for()
         assert page.locator("fieldset:visible").count()==1
