@@ -40,8 +40,9 @@ with sync_playwright() as p:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Editor overflow at {width}"
         page.screenshot(path=str(out/f"editor-{width}.png"),full_page=True)
         page.get_by_role("button",name="Save appliance").click()
-        page.get_by_role("heading",name=f"Fixture {width}").wait_for()
-        page.locator(".appliance").filter(has=page.get_by_role("heading",name=f"Fixture {width}",exact=True)).get_by_role("link",name="Open",exact=True).click()
+        fixture_row=page.locator(".inventory-full tbody tr:visible, .inventory-cards .appliance:visible").filter(has_text=f"Fixture {width}")
+        fixture_row.wait_for()
+        fixture_row.get_by_role("link",name="Open",exact=True).click()
         page.get_by_role("heading",name="Remove appliance").wait_for()
         assert page.locator(".device-jump a").count()==6
         assert page.locator("#cross-network").is_visible()
@@ -52,7 +53,7 @@ with sync_playwright() as p:
         page.locator('input[name="confirm"]').fill("REMOVE")
         page.get_by_role("button",name="Remove appliance",exact=True).click()
         page.get_by_role("heading",name="Appliances",exact=True).wait_for()
-        assert page.get_by_role("heading",name=f"Fixture {width}").count()==0
+        assert page.locator(".inventory-full tbody tr:visible, .inventory-cards .appliance:visible").filter(has_text=f"Fixture {width}").count()==0
         page.get_by_role("link",name="Hardware",exact=True).click()
         page.get_by_role("heading",name="Hardware sourcing").wait_for()
         assert page.locator(".device-jump a").count()==4

@@ -106,7 +106,7 @@ for(const form of document.querySelectorAll('.maintenance-form')){
  const labels={
   'JobbiSoft / Management console':'JobbiSoft / Consola de administración','Actions':'Acciones','Installed services':'Servicios instalados','Not reporting':'Sin reportes','No asset ID':'Sin identificador',
   'WORKSPACE':'ESPACIO DE TRABAJO','Main navigation':'Navegación principal','Overview':'Resumen','Appliances':'Equipos','Discovery':'Detección','Hardware':'Hardware','Rollouts':'Despliegues','Settings':'Ajustes',
-  'Management console':'Consola de administración','Private access':'Acceso privado','Private technician workspace':'Área privada del técnico','Your fleet at a glance':'Tu flota de un vistazo','Manage appliances, customer coverage and software releases.':'Administra equipos, cobertura de clientes y versiones de software.',
+  'Operations':'Operaciones','Tools':'Herramientas','Customer inventory':'Inventario de clientes','Management console':'Consola de administración','Private access':'Acceso privado','Private technician workspace':'Área privada del técnico','Your fleet at a glance':'Tu flota de un vistazo','Manage appliances, customer coverage and software releases.':'Administra equipos, cobertura de clientes y versiones de software.',
   'FLEET / OVERVIEW':'FLOTA / RESUMEN','FLEET / INVENTORY':'FLOTA / INVENTARIO','FLEET / APPLIANCE':'FLOTA / EQUIPO','FLEET / CONFIGURATION':'FLOTA / CONFIGURACIÓN','FLEET / DISCOVERY':'FLOTA / DETECCIÓN','FLEET / PROCUREMENT':'FLOTA / COMPRAS','FLEET / RELEASES':'FLOTA / VERSIONES',
   'Discover appliances':'Detectar equipos','+ Add appliance':'+ Añadir equipo','Add appliance':'Añadir equipo','Add first appliance':'Añadir primer equipo','Edit appliance':'Editar equipo','Registered appliances':'Equipos registrados','Active support plans':'Planes de soporte activos','Updates reported':'Actualizaciones reportadas','Needs attention':'Requiere atención',
   'Based on sale date':'Según fecha de venta','From received health reports':'Según reportes recibidos','Warnings or stale reports':'Alertas o reportes antiguos','Recent customer records and reported health.':'Registros recientes y estado de los equipos.','View all':'Ver todos','Open':'Abrir','Edit':'Editar','Support':'Soporte','Warranty':'Garantía','Release':'Versión','Storage free':'Espacio libre','Recent report':'Reporte reciente','Discovery activity':'Actividad de detección','No discovery scan yet':'Aún no hay búsquedas de equipos','Open discovery':'Abrir detección','Release management':'Gestión de versiones','Plan approved updates without executing remote commands.':'Planifica actualizaciones sin ejecutar comandos remotos.','Open rollouts':'Abrir despliegues',
@@ -144,3 +144,12 @@ for(const form of document.querySelectorAll('.maintenance-form')){
  apply();
 })();
 
+
+
+// Draw the health distribution from the counts rendered by the server.
+for(const ring of document.querySelectorAll('.fleet-ring')){
+  const good=Number(ring.dataset.goodEnd),warn=Number(ring.dataset.warnEnd);
+  if(Number.isFinite(good)&&Number.isFinite(warn)&&good>=0&&warn>=good&&warn<=100){
+    ring.style.setProperty('--good-end',good+'%');ring.style.setProperty('--warn-end',warn+'%');
+  }
+}
