@@ -4,7 +4,7 @@ import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re,
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from base64 import b64encode
-import device_health, discovery, fleet_ui, enrollment, hardware, ssh_support, maintenance_requests, guided_ssh
+import fleet_sales, device_health, discovery, fleet_ui, enrollment, hardware, ssh_support, maintenance_requests, guided_ssh
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
 PORT=8795
@@ -43,6 +43,7 @@ def connect():
     maintenance_requests.schema(db)
     guided_ssh.schema(db)
     hardware.schema(db)
+    fleet_sales.schema(db)
     if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
         db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
     cleanup_removed_appliances(db)
@@ -197,7 +198,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with connect() as db:
                 if self.path=="/save" and f.get("intent")==["draft"]:
                     if f.get("id",[""])[0]:raise ValueError("Existing appliances are edited directly")
-                    keys=("client","location","contact","serial","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias")
+                    keys=("client","location","contact","serial","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias","sale_market","sale_price")
                     payload={}
                     for key in keys:
                         value=f.get(key,[""])[0].strip()
@@ -232,6 +233,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             enrollment.attach(db,alias,cur.lastrowid)
                             db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
+                    fleet_sales.save(db,int(rid) if rid else cur.lastrowid,f)
                 elif self.path=="/bulk-update":
                     if set(f)-{"csrf","scope","appliance"} or len(f.get("scope",[]))!=1:
                         raise ValueError("Invalid update selection")

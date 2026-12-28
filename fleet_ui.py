@@ -91,6 +91,11 @@ def form(db,csrf,services,row=None,draft=None,manual=None):
         for k,label,d,kind,req in fields:a.append(field(k,label,get(k,d),kind,req))
         if num=="02":a.append(f'<label class="consent wide"><input name="consent" type="checkbox" value="yes" {"checked" if get("consent") else ""}><span>Customer has explicitly authorized remote support and update planning.</span></label>')
         a.append('</div></fieldset>')
+    sale=db.execute("SELECT market,total FROM fleet_sales WHERE appliance=?",(row["id"],)).fetchone() if row else None
+    market=sale["market"] if sale else values.get("sale_market","")
+    price=f'{sale["total"]//100}.{sale["total"]%100:02d}' if sale else values.get("sale_price","")
+    options="".join(f'<option value="{code}" {"selected" if code==market else ""}>{label}</option>' for code,label in (("","Not priced"),("MX","MXN"),("US","USD")))
+    a.append(f'<fieldset><legend>Sale details</legend><p class="muted">Business creates the linked order automatically when an agreed price is entered. Leave blank if not yet priced.</p><div class="fields"><label class="field"><span>Sale currency</span><select name="sale_market">{options}</select></label><label class="field"><span>Agreed sale price</span><input type="number" name="sale_price" min="0.01" max="999999999" step="0.01" value="{e(price)}"></label></div></fieldset>')
     a.append('<fieldset><legend><span class="step">04</span> Installed services</legend><p class="muted">Select the applications actually installed on this appliance.</p><div class="service-picker">')
     for s in services:
         icon,tone=SERVICE_STYLES.get(s,("▪","neutral"))
