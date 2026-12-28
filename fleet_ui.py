@@ -195,7 +195,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         if key=='overview':body.append('<div class="nav-group-label">Operations</div>')
         if key=='hardware':body.append('<div class="nav-group-label">Tools</div>')
         body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{nav_icons[key]}</span>{label}</a>')
-    body.append('</nav><div class="sidebar-foot"><span class="dot"></span> Private technician workspace</div></aside><main><header class="top"><div class="fleet-location"><strong>JobbiSoft Fleet</strong><span aria-hidden="true">/</span><span>'+e(next((label for key,label,_ in nav if key==current),"Appliances"))+'</span></div><div class="top-right"><span class="private"><span class="dot"></span> Private access</span><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
+    body.append('</nav></aside><main><header class="top"><div class="fleet-location"><strong>JobbiSoft Fleet</strong><span aria-hidden="true">/</span><span>'+e(next((label for key,label,_ in nav if key==current),"Appliances"))+'</span></div><div class="top-right"><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
     def heading(k,title,desc,actions=""):
         body.append(f'<div class="heading"><div><div class="eyebrow">{e(k)}</div><h1>{e(title)}</h1><p>{e(desc)}</p></div><div class="actions">{actions}</div></div>')
     def empty(title,desc,action=""):
@@ -412,7 +412,7 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         d=discovery.settings(db)
         body.append('<section><h2>Coverage defaults</h2><p class="muted">Applied to new customer records only.</p><form method="post" action="/settings" class="filters">'+form_token(csrf)+field("support","Free support months",d["support"],"number",True)+field("warranty","Warranty months",d["warranty"],"number",True)+'<button class="primary">Save defaults</button></form></section><section><h2>SSH discovery worker</h2><p>Runs on your Mac Mini outside Docker, using its existing trusted SSH keys. Only explicit <code>jobbi-client-*</code> aliases in the approved inventory are scanned. No subnet scanning or automatic trust of unknown host keys.</p><p class="muted">Install using the repository instructions. Discovery never grants customer support authorization.</p></section><section><h2>Private access & reporting</h2><p>Keep the administrator site on your restricted Tailscale route. Issue reporting tokens on individual appliance pages. Customer devices must not have access to this administration site.</p></section>')
     else:raise ValueError("Unknown page")
-    body.append('<footer>JobbiSoft Fleet · Private infrastructure management</footer></main></div></body></html>')
+    body.append('</main></div></body></html>')
     return "".join(body)
 
 

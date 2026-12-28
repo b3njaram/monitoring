@@ -13,6 +13,9 @@ with sync_playwright() as p:
         assert page.locator(".metric .tile-icon").count()==4
         assert page.locator(".health-overview progress").count()==3
         assert page.locator(".inventory-panel").count()==0
+        assert page.locator(".sidebar-foot, .top .private, .shell main > footer").count()==0
+        if width>=1024:
+            assert abs(page.locator(".top").bounding_box()["y"]) < 2, "Overview header must start at top"
         assert page.locator("#appliance-updates").get_by_role("heading",name="Appliances",exact=True).is_visible()
         assert page.get_by_role("heading",name="Appliances",exact=True).count()==1
         page.locator("#language-toggle").click()
@@ -95,6 +98,8 @@ with sync_playwright() as p:
         page.locator('input[name="confirm"]').fill("REMOVE")
         page.get_by_role("button",name="Remove appliance",exact=True).click()
         page.get_by_role("heading",name="Appliances",exact=True).wait_for()
+        if width>=1024:
+            assert abs(page.locator(".top").bounding_box()["y"]) < 2, "Short inventory page must not center vertically"
         assert page.locator(".inventory-full tbody tr:visible, .inventory-cards .appliance:visible").filter(has_text=f"Fixture {width}").count()==0
         page.get_by_role("link",name="Hardware",exact=True).click()
         page.get_by_role("heading",name="Hardware sourcing").wait_for()
