@@ -260,22 +260,48 @@ button,a.button{transition:background .15s,border-color .15s}
 
 .nav-icon svg{display:block;width:16px;height:16px;flex-shrink:0}
 
-/* Overview's app-update picker and request history */
-.update-panel>details{margin:0;border:0;padding:0}
-.update-panel summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;cursor:pointer;font-size:1rem}
-.update-panel summary::before{content:"▸";color:var(--muted)}
-.update-panel details[open]>summary::before{content:"▾"}
-.update-list{display:grid;gap:1px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--line);margin:14px 0}
-.update-appliance{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);gap:12px;align-items:center;background:var(--panel);padding:12px 14px;cursor:pointer}
+/* Unified Overview appliance registry and update requests */
+#appliance-updates,#appliance-update-activity{scroll-margin-top:84px}
+.update-panel .section-head{align-items:center;flex-wrap:wrap}
+.update-list{display:grid;gap:1px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--line);margin:14px 0}
+.update-appliance{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto) auto;gap:10px 14px;align-items:center;background:var(--panel);padding:14px;min-width:0}
 .update-appliance:has(input:checked){background:var(--soft)}
-.update-appliance:has(input:disabled){cursor:default}
-.update-appliance input{width:18px;height:18px;margin:0}
-.update-client{min-width:0;overflow-wrap:anywhere}
-.update-client small{display:block;color:var(--muted)}
-.update-appliance .chip{white-space:normal;text-align:center;max-width:180px}
-.update-actions{justify-content:flex-end;flex-wrap:wrap}
+.update-appliance input{width:18px;height:18px;margin:0;cursor:pointer}
+.update-appliance input:disabled{cursor:default}
+.update-client{min-width:0;overflow-wrap:anywhere;cursor:pointer}
+.update-client strong,.update-client small{display:block}
+.update-client small{color:var(--muted);font-weight:400}
+.update-status{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-width:0}
+.update-status .chip{white-space:normal;text-align:center;max-width:180px}
+.update-row-actions{flex-wrap:nowrap;gap:6px;justify-content:flex-end}
+.update-row-actions .button{min-height:32px;white-space:nowrap}
+.appliance-details{grid-column:2/-1;padding:0;margin:0;border:0;background:none;min-width:0}
+.appliance-details>summary,.update-help>summary{font-size:12px;cursor:pointer;color:var(--muted)}
+.appliance-details>summary:hover,.update-help>summary:hover{color:var(--accent)}
+.appliance-details[open]{padding-top:8px;border-top:1px solid var(--line)}
+.update-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+.update-facts div{min-width:0}
+.update-facts small,.update-facts strong,.update-facts span{display:block;overflow-wrap:anywhere}
+.update-facts small,.update-facts span{color:var(--muted);font-size:12px}
+.update-facts strong{font-size:14px}
+.update-actions{justify-content:flex-end;flex-wrap:wrap;gap:8px}
 .update-panel button:disabled{opacity:.5;cursor:not-allowed}
+.update-help{padding:0;margin:8px 0;border:0;background:transparent}
+.update-help p{margin:6px 0}
 .update-history{border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
 .update-history .request-card{overflow-wrap:anywhere}
 .legacy-updates{margin:0 0 16px}
-@media(max-width:450px){.update-appliance{grid-template-columns:auto minmax(0,1fr);gap:7px 10px}.update-appliance .chip{grid-column:2;justify-self:start}.update-actions{justify-content:stretch}.update-actions button{flex:1}}
+@media(max-width:720px){
+ .update-appliance{grid-template-columns:auto minmax(0,1fr) auto;gap:8px 10px;padding:12px}
+ .update-status{grid-column:2/-1;grid-row:2}
+ .update-row-actions{grid-column:3;grid-row:1}
+ .appliance-details{grid-column:2/-1}
+}
+@media(max-width:450px){
+ .update-appliance{grid-template-columns:auto minmax(0,1fr)}
+ .update-row-actions{grid-column:2;grid-row:auto;justify-content:flex-start}
+ .update-status{grid-column:2;grid-row:auto}
+ .update-facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .update-actions{justify-content:stretch}
+ .update-actions button{flex:1}
+}

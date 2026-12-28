@@ -12,7 +12,9 @@ with sync_playwright() as p:
         page.get_by_role("heading",name="Your fleet at a glance").wait_for()
         assert page.locator(".metric .tile-icon").count()==4
         assert page.locator(".health-overview progress").count()==3
-        assert page.locator(".inventory-panel table").is_visible()
+        assert page.locator(".inventory-panel").count()==0
+        assert page.locator("#appliance-updates").get_by_role("heading",name="Appliances",exact=True).is_visible()
+        assert page.get_by_role("heading",name="Appliances",exact=True).count()==1
         page.locator("#language-toggle").click()
         assert page.get_by_role("heading",name="Tu flota de un vistazo").is_visible()
         assert page.locator("html").get_attribute("lang")=="es"
@@ -29,10 +31,29 @@ with sync_playwright() as p:
         page.screenshot(path=str(out/f"overview-{width}.png"),full_page=True)
         assert page.get_by_role("link",name="Rollouts",exact=True).count()==0
         page.locator(".heading").get_by_role("link",name="Update appliances").click()
-        assert page.locator("#appliance-updates details").get_attribute("open") is not None
+        assert page.locator("#appliance-updates").is_visible()
+        assert page.evaluate("location.hash")=="#appliance-updates"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Update picker overflow at {width}"
         fixture_id=os.environ.get("FLEET_BROWSER_MAINTENANCE_ID")
         if fixture_id:
+            row=page.locator(f'#bulk-update-form .update-appliance[data-appliance="{fixture_id}"]')
+            check=row.locator('input[name="appliance"]')
+            open_link=row.get_by_role("link",name="Open",exact=True)
+            edit_link=row.get_by_role("link",name="Edit",exact=True)
+            assert open_link.is_visible() and edit_link.is_visible()
+            assert open_link.get_attribute("href")==f"/?view=device&id={fixture_id}"
+            assert edit_link.get_attribute("href")==f"/?view=edit&id={fixture_id}"
+            row.locator("summary").click()
+            assert row.locator(".update-facts").is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Expanded appliance overflow at {width}"
+            row.locator("summary").click()
+            edit_link.click()
+            page.get_by_role("heading",name="Edit appliance").wait_for()
+            page.get_by_role("link",name="Overview",exact=True).click()
+            row=page.locator(f'#bulk-update-form .update-appliance[data-appliance="{fixture_id}"]')
+            row.get_by_role("link",name="Open",exact=True).click()
+            page.get_by_role("heading",name="Remote maintenance requests").wait_for()
+            page.get_by_role("link",name="Overview",exact=True).click()
             check=page.locator(f'#bulk-update-form input[name="appliance"][value="{fixture_id}"]')
             assert page.get_by_role("button",name="Update selected").is_disabled()
             check.check()

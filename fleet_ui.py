@@ -126,23 +126,36 @@ def fleet_health_overview(stats):
 def update_link(label="Update appliances",cls="primary",**params):
     return f'<a class="button {cls}" href="{e(url("overview",updates=1,**params))}#appliance-updates">{e(label)}</a>'
 
-def update_panel(db,csrf,params):
+def update_panel(db,csrf,params,rows,reports,remaining):
     candidates=maintenance_requests.update_candidates(db)
+    by_id={r["id"]:r for r in rows}
     ready=sum(c["eligible"] for c in candidates)
-    expanded=params.get("updates")=="1"
-    body=[f'<section class="update-panel" id="appliance-updates"><details {"open" if expanded else ""}><summary><strong>Appliance updates</strong> <span class="chip good">{ready} <span>ready</span></span></summary>',
-          '<p class="muted">Each appliance checks and installs its latest compatible approved application updates. Local owner approval may be required. Requests expire after 30 minutes if not claimed.</p>']
+    body=[f'<section class="update-panel" id="appliance-updates"><div class="section-head"><h2>Appliances</h2><span class="chip good">{ready} <span>ready</span></span></div>']
     if all(re.fullmatch(r"[0-9]{1,10}",params.get(k,"")) for k in ("queued","skipped")):
         body.append(f'<div class="notice" role="status"><strong>{e(params["queued"])} <span>queued</span> · {e(params["skipped"])} <span>skipped</span></strong><p class="muted">Queued requests are not completed installations.</p></div>')
     if candidates:
-        body.append('<form id="bulk-update-form" method="post" action="/bulk-update">'+form_token(csrf)+'<div class="update-list">')
+        body.append('<form id="bulk-update-form" method="post" action="/bulk-update">'+form_token(csrf)+'<div class="actions update-actions"><button type="submit" class="secondary" name="scope" value="selected" '+('disabled' if not ready else '')+'>Update selected</button><button type="submit" class="primary" name="scope" value="all" '+('disabled' if not ready else '')+'>Update all</button></div><p class="muted">Update all includes every currently eligible appliance, even if unchecked. Unavailable appliances are skipped.</p><div class="update-list">')
         for c in candidates:
-            checked=c["eligible"] and str(c["id"])==params.get("id")
-            body.append(f'<label class="update-appliance"><input type="checkbox" name="appliance" value="{c["id"]}" {"checked" if checked else ""} {"disabled" if not c["eligible"] else ""}><span class="update-client"><strong>{e(c["client"])}</strong><small>{e(c["location"])}</small></span>{chip(c["eligibility"],"good" if c["eligible"] else "warning")}</label>')
-        body.append('</div><div class="actions update-actions"><button type="submit" class="secondary" name="scope" value="selected" '+('disabled' if not ready else '')+'>Update selected</button><button type="submit" class="primary" name="scope" value="all" '+('disabled' if not ready else '')+'>Update all</button></div><p class="muted">Update all includes every currently eligible appliance, even if unchecked. Unavailable appliances are skipped.</p></form>')
+            rid=c["id"]
+            r=by_id.get(rid)
+            data,health_label,health_tone=health(reports.get(rid))
+            checked=c["eligible"] and str(rid)==params.get("id")
+            serial=r["serial"] if r else ""
+            body.append(f'<article class="update-appliance" data-appliance="{rid}"><input id="update-appliance-{rid}" type="checkbox" name="appliance" value="{rid}" {"checked" if checked else ""} {"disabled" if not c["eligible"] else ""}><label class="update-client" for="update-appliance-{rid}"><strong>{e(c["client"])}</strong><small>{e(c["location"])}'+(f' · {e(serial)}' if serial else '')+'</small></label><div class="update-status">'+chip(c["eligibility"],"good" if c["eligible"] else "warning")+(chip(health_label,health_tone) if health_label!=c["eligibility"] else "")+'</div><div class="actions update-row-actions">'+link("Open","device","primary",id=rid)+link("Edit","edit",id=rid)+'</div>')
+            if r:
+                support,end,_=term(remaining,r,"support")
+                release=(data or {}).get("release",r["release"])[:12] or "Unknown"
+                free=str(data["free_percent"])+"%" if data and data.get("free_percent") is not None else "—"
+                body.append('<details class="appliance-details"><summary>Appliance details</summary><div class="update-facts">'+
+                    f'<div><small>Support</small><strong>{e(support)}</strong><span>{e(end)}</span></div>'+
+                    f'<div><small>Release</small><strong>{e(release)}</strong></div>'+
+                    f'<div><small>Storage free</small><strong>{e(free)}</strong></div></div>'+
+                    '<small>Installed services</small><div class="chips">'+''.join(service_chip(x) for x in r["services"].split(", ") if x)+'</div></details>')
+            body.append('</article>')
+        body.append('</div><details class="update-help"><summary>How updates work</summary><p class="muted">Each appliance checks and installs its latest compatible approved application updates. Local owner approval may be required. Requests expire after 30 minutes if not claimed.</p></details></form>')
     else:
-        body.append('<p class="muted">No registered appliances yet.</p>')
-    body.append('<div class="update-history"><div class="section-head"><h3>Update activity</h3>'+update_link("Refresh status","secondary")+'</div>')
+        body.append('<div class="empty"><div class="empty-icon" aria-hidden="true">◇</div><h3>Your fleet starts here</h3><p>Discover an authorized appliance over SSH, or add your first customer manually.</p>'+link("Add first appliance","add","primary")+'</div>')
+    body.append('<div class="update-history" id="appliance-update-activity"><div class="section-head"><h3>Update activity</h3>'+update_link("Refresh status","secondary")+'</div>')
     jobs=maintenance_requests.update_history(db)
     if not jobs:body.append('<p class="muted">No update requests yet.</p>')
     for job in jobs:
@@ -153,7 +166,7 @@ def update_panel(db,csrf,params):
         if job["result"]:body.append('<p>'+e(json.loads(job["result"])["summary"])+'</p>')
         if state=="pending":body.append(post(csrf,"/bulk-update-cancel","Cancel request",{"id":job["appliance"],"request":job["id"]}))
         body.append('</article>')
-    return "".join(body)+"</div></details></section>"
+    return "".join(body)+"</div></section>"
 
 def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     params=params or {}
@@ -233,13 +246,9 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     if view=="overview":
         heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",update_link()+link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
         body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts","▣","blue")+metric("Active support plans",active,"Based on sale date","✓","good")+metric("Updates reported",updates,"From received health reports","↗","purple")+metric("Needs attention",attention,"Warnings or stale reports","!","warning" if attention else "good")+'</div>')
-        body.append('<div class="overview-insights">'+fleet_health_overview(stats)+'<section class="overview-workflows"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Software updates</h2><p class="muted">Request the latest compatible updates for your appliances.</p>'+update_link(cls="secondary")+'</div></section></div>')
-        body.append(update_panel(db,csrf,params))
+        body.append('<div class="overview-insights">'+fleet_health_overview(stats)+'<section class="overview-workflows"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Software updates</h2><p class="muted">Request the latest compatible updates for your appliances.</p><a class="button secondary" href="#appliance-update-activity">Update activity</a></div></section></div>')
+        body.append(update_panel(db,csrf,params,rows,reports,remaining))
         legacy_updates()
-        body.append('<section class="inventory-panel"><div class="section-head"><div><h2>Appliances</h2><p>Recent customer records and reported health.</p></div>'+link("View all","appliances")+'</div>')
-        if rows:body.append(inventory_overview(rows[:6],reports,remaining))
-        else:empty("Your fleet starts here","Discover an authorized appliance over SSH, or add your first customer manually.",link("Add first appliance","add","primary"))
-        body.append('</section>')
     elif view=="appliances":
         heading("FLEET / INVENTORY","Appliances","Search your customer inventory and manage individual servers.",link("+ Add appliance","add","primary"))
         q=params.get("q","")[:150].strip();status=params.get("status","all")
