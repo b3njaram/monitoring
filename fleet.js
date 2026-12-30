@@ -18,6 +18,18 @@ for(const form of document.querySelectorAll('.editor')){
   form.addEventListener('submit',event=>{if(event.submitter?.classList.contains('save-draft'))return;if(step<sections.length-1){event.preventDefault();next.click();return}for(let i=0;i<sections.length;i++){const invalid=[...sections[i].querySelectorAll('input,textarea,select')].find(el=>!el.checkValidity());if(invalid){event.preventDefault();show(i);invalid.reportValidity();return}}});
   show(0);
 }
+// Select or clear the installed-service checkboxes, not support authorization.
+for(const button of document.querySelectorAll('[data-service-select-all]')){
+  const group=document.getElementById(button.getAttribute('aria-controls'));
+  if(!group)continue;
+  const checks=[...group.querySelectorAll('input[type="checkbox"][name="services"]:not(:disabled)')];
+  const all=()=>checks.length>0&&checks.every(check=>check.checked);
+  const sync=()=>{button.textContent=all()?'Deselect all':'Select all';button.disabled=!checks.length;};
+  button.hidden=false;
+  for(const check of checks)check.addEventListener('change',sync);
+  button.addEventListener('click',()=>{const checked=!all();for(const check of checks)check.checked=checked;sync();});
+  sync();
+}
 for(const button of document.querySelectorAll('[data-copy]'))button.addEventListener('click',async()=>{const text=document.getElementById(button.dataset.copy)?.textContent;if(!text)return;try{await navigator.clipboard.writeText(text);button.textContent='Copied';}catch{button.textContent='Select the command above';}});
 
 const quoteInput=document.getElementById('quote-input'),pasteQuote=document.getElementById('paste-quote');
@@ -104,6 +116,7 @@ for(const form of document.querySelectorAll('.maintenance-form')){
 // customer records, command output, release identifiers or signed payloads.
 (()=>{
  const labels={
+  'Select all':'Seleccionar todos','Deselect all':'Deseleccionar todos','Leave blank if not yet priced.':'Deja en blanco si aún no hay precio.',
   'JobbiSoft / Management console':'JobbiSoft / Consola de administración','Actions':'Acciones','Installed services':'Servicios instalados','Not reporting':'Sin reportes','No asset ID':'Sin identificador',
   'WORKSPACE':'ESPACIO DE TRABAJO','Main navigation':'Navegación principal','Overview':'Resumen','Appliances':'Equipos','Discovery':'Detección','Hardware':'Hardware','Rollouts':'Despliegues','Settings':'Ajustes',
   'Sale details':'Datos de venta','Sale currency':'Moneda de venta','Agreed sale price':'Precio de venta acordado','Not priced':'Sin precio','Business creates the linked order automatically when an agreed price is entered. Leave blank if not yet priced.':'Business crea el pedido vinculado automáticamente al ingresar el precio acordado. Deja en blanco si aún no hay precio.','Operations':'Operaciones','Tools':'Herramientas','Customer inventory':'Inventario de clientes','Management console':'Consola de administración','Your fleet at a glance':'Tu flota de un vistazo','Manage appliances, customer coverage and software releases.':'Administra equipos, cobertura de clientes y versiones de software.',

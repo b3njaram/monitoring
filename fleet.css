@@ -305,3 +305,6 @@ button,a.button{transition:background .15s,border-color .15s}
  .update-actions{justify-content:stretch}
  .update-actions button{flex:1}
 }
+
+/* Installed services selection and the sale details within Coverage. */
+.installed-services-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}.installed-services-toolbar p{flex:1 1 220px;margin:0}.installed-services-toolbar button{flex:none}.sale-details{border-top:1px solid var(--line);margin-top:20px;padding-top:14px}.sale-details h3{margin:0;font-size:16px}

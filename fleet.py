@@ -47,8 +47,20 @@ def connect():
     if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
         db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
     cleanup_removed_appliances(db)
+    for row in db.execute("SELECT id FROM appliances WHERE removed IS NULL AND TRIM(serial)='' ").fetchall():
+        db.execute("UPDATE appliances SET serial=? WHERE id=? AND TRIM(serial)=''",(new_asset_id(db),row["id"]))
     db.commit()
     return db
+def new_asset_id(db):
+    """Generate an opaque, unique inventory reference; never invent a hardware serial."""
+    while True:
+        candidate='JS-'+secrets.token_hex(6).upper()
+        if not db.execute('SELECT 1 FROM appliances WHERE serial=? COLLATE NOCASE',(candidate,)).fetchone():
+            return candidate
+
+def record_asset_id(db,values,existing=None):
+    return (*values[:11],existing or new_asset_id(db),*values[12:])
+
 def add_months(day,n):
     year,month=divmod(day.year*12+day.month-1+n,12)
     return dt.date(year,month+1,min(day.day,calendar.monthrange(year,month+1)[1]))
@@ -181,6 +193,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if parsed.path!="/":self.send(404);return
         try:
             params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items() if not k.startswith("_")}
+            if params.get("view")=="settings":
+                self.send(303,headers=[("Location","/?view=overview")]);return
             if params.get("view")=="rollouts":
                 self.send(303,headers=[("Location","/?view=overview&updates=1#appliance-updates")]);return
             with connect() as db:self.send(200,page(db,params.get("view","overview"),params))
@@ -198,7 +212,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with connect() as db:
                 if self.path=="/save" and f.get("intent")==["draft"]:
                     if f.get("id",[""])[0]:raise ValueError("Existing appliances are edited directly")
-                    keys=("client","location","contact","serial","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias","sale_market","sale_price")
+                    keys=("client","location","contact","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias","sale_market","sale_price")
                     payload={}
                     for key in keys:
                         value=f.get(key,[""])[0].strip()
@@ -220,7 +234,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     values=parse_record(f);rid=f.get("id",[""])[0]
                     cols="client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated"
                     if rid:
-                        if not db.execute("SELECT 1 FROM appliances WHERE id=? AND removed IS NULL",(int(rid),)).fetchone():raise ValueError("Unknown appliance")
+                        existing=db.execute("SELECT serial FROM appliances WHERE id=? AND removed IS NULL",(int(rid),)).fetchone()
+                        if not existing:raise ValueError("Unknown appliance")
+                        values=record_asset_id(db,values,existing["serial"])
                         db.execute("UPDATE appliances SET "+",".join(c+"=?" for c in cols.split(","))+" WHERE id=?",(*values,int(rid)))
                         if not values[14]:db.execute("UPDATE rollout SET status='cancelled' WHERE appliance=? AND status='planned'",(int(rid),))
                     else:
@@ -228,6 +244,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if alias:
                             draft=db.execute("SELECT * FROM discovered WHERE alias=? AND state='draft'",(alias,)).fetchone()
                             if not draft:raise ValueError("Unknown or already imported draft")
+                        values=record_asset_id(db,values)
                         cur=db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",values)
                         if alias:
                             enrollment.attach(db,alias,cur.lastrowid)
@@ -332,13 +349,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                              UNION ALL SELECT installation FROM rollout WHERE id=? AND status='planned')""",
                                (dt.datetime.now(dt.timezone.utc).isoformat(),ident,ident))
                     db.execute("UPDATE rollout SET status='cancelled' WHERE id=? AND status='planned'",(ident,))
-                elif self.path=="/settings":
-                    for key in ("support","warranty"):
-                        value=int(f.get(key,[""])[0])
-                        if not 0<=value<=120:raise ValueError("Invalid coverage")
-                        db.execute("INSERT OR REPLACE INTO fleet_settings(key,value) VALUES(?,?)",(key,str(value)))
                 else:self.send(404);return
-            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"overview&advanced=1#advanced-release-requests","/cancel-rollout":"overview&advanced=1#advanced-release-requests","/verify-rollout":"overview&advanced=1#advanced-release-requests","/install-rollout":"overview&advanced=1#advanced-release-requests","/settings":"settings","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
+            views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"overview&advanced=1#advanced-release-requests","/cancel-rollout":"overview&advanced=1#advanced-release-requests","/verify-rollout":"overview&advanced=1#advanced-release-requests","/install-rollout":"overview&advanced=1#advanced-release-requests","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
 def main():

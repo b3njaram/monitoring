@@ -28,11 +28,14 @@ with sync_playwright() as p:
         for appearance in ("Light","Dark","Auto"):
             page.locator("#theme-toggle").click()
             assert appearance in page.locator("#theme-toggle").inner_text()
-        for name in ("Overview","Appliances","Discovery","Hardware","Settings"):
+        for name in ("Overview","Appliances","Discovery","Hardware"):
             assert page.get_by_role("link",name=name,exact=True).first.is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overview overflow at {width}"
         page.screenshot(path=str(out/f"overview-{width}.png"),full_page=True)
         assert page.get_by_role("link",name="Rollouts",exact=True).count()==0
+        assert page.get_by_role("link",name="Settings",exact=True).count()==0
+        page.goto("http://127.0.0.1:8795/?view=settings")
+        assert page.get_by_role("heading",name="Your fleet at a glance").is_visible()
         page.locator(".heading").get_by_role("link",name="Update appliances").click()
         assert page.locator("#appliance-updates").is_visible()
         assert page.evaluate("location.hash")=="#appliance-updates"
@@ -77,16 +80,38 @@ with sync_playwright() as p:
         assert page.locator("fieldset:visible").count()==1
         page.get_by_role("button",name="Continue").click()
         assert page.locator("fieldset:visible").count()==1
+        assert page.locator("input[name=serial]").count()==0
         page.locator("input[name=client]").fill(f"Fixture {width}")
         page.locator("input[name=location]").fill("Test")
         page.get_by_role("button",name="Continue").click()
         page.get_by_role("button",name="Continue").click()
         page.get_by_role("button",name="Continue").click()
+        services=page.locator('input[name="services"]')
+        assert services.count()>0
+        page.get_by_role("button",name="Select all",exact=True).click()
+        assert page.locator('input[name="services"]:not(:checked)').count()==0
+        assert not page.locator('input[name="consent"]').is_checked()
+        page.get_by_role("button",name="Deselect all",exact=True).click()
+        assert page.locator('input[name="services"]:checked').count()==0
+        page.locator("#language-toggle").click()
+        page.get_by_role("button",name="Seleccionar todos",exact=True).click()
+        assert page.locator('input[name="services"]:not(:checked)').count()==0
+        page.locator("#language-toggle").click()
+        assert page.get_by_role("button",name="Deselect all",exact=True).is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Editor overflow at {width}"
         page.screenshot(path=str(out/f"editor-{width}.png"),full_page=True)
         page.get_by_role("button",name="Save appliance").click()
         fixture_row=page.locator(".inventory-full tbody tr:visible, .inventory-cards .appliance:visible").filter(has_text=f"Fixture {width}")
         fixture_row.wait_for()
+        assert "JS-" in fixture_row.inner_text()
+        reference=__import__('re').search(r'JS-[0-9A-F]{12}',fixture_row.inner_text()).group(0)
+        fixture_row.get_by_role("link",name="Edit",exact=True).click()
+        assert page.locator("input[name=serial]").count()==0
+        for _ in range(3):page.get_by_role("button",name="Continue").click()
+        assert page.locator('input[name="services"]:not(:checked)').count()==0
+        page.get_by_role("button",name="Save appliance").click()
+        fixture_row.wait_for()
+        assert reference in fixture_row.inner_text()
         fixture_row.get_by_role("link",name="Open",exact=True).click()
         page.get_by_role("heading",name="Remove appliance").wait_for()
         assert page.locator(".device-jump a").count()==6

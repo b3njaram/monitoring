@@ -28,7 +28,7 @@ The SSH command shown for a customer is for your technician terminal, not the co
 
 ## Implemented
 
-- Add/edit customer, location, contact, serial, date sold, free support months, warranty months, installed services, release, last verified backup date and notes.
+- Add/edit customer, location, contact, date sold, free support months, warranty months, installed services (including Select all), release, last verified backup date and notes. Fleet generates a stable asset ID for new and previously unnumbered appliances; existing serials are preserved.
 - Separate calendar-month support and warranty expiry countdowns.
 - Document customer permission for remote support; show a strict host-key-checking SSH command only when authorized.
 - Plan one release across authorized appliances with active support. Deduplicated planned entries; revoking consent cancels planned work. There is no remote command execution.
@@ -52,7 +52,7 @@ Set `FLEET_HTTPS_ORIGIN=https://YOUR-HOST.YOUR-TAILNET.ts.net:8795` in the local
 
 ## Fleet discovery and responsive workspace
 
-The dashboard now has Overview, Appliances, Discovery, Rollouts, Settings and individual appliance pages. Discovery drafts have no invented customer name or sale date; fill these in before converting a draft into a registered appliance. Existing data remains in the same SQLite database.
+The dashboard has Overview, Appliances, Discovery, Hardware and individual appliance pages. Coverage is set on each appliance; existing configured defaults are retained. Discovery drafts have no invented customer name or sale date; fill these in before converting a draft into a registered appliance. Existing data remains in the same SQLite database.
 
 Run this on the admin Linux host (outside Docker):
 

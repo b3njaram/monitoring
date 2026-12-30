@@ -10,6 +10,32 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(fleet.add_months(dt.date(2024,1,31),1),dt.date(2024,2,29))
         self.assertEqual(fleet.remaining("2024-01-31",1,dt.date(2024,2,28))[1],1)
 
+    def test_automatic_asset_ids_are_unique_and_preserve_existing_references(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(fleet,"ROOT",Path(tmp)):
+            data={k:[v] for k,v in dict(client="Customer",location="Test",sold=dt.date.today().isoformat(),support="6",warranty="12",host="",ssh_user="jobbi",ssh_port="22",serial="untrusted-manual").items()}
+            with fleet.connect() as db:
+                values=fleet.parse_record(data)
+                first=fleet.record_asset_id(db,values)
+                self.assertRegex(first[11],r"^JS-[0-9A-F]{12}$")
+                self.assertNotEqual(first[11],values[11])
+                cols="client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated"
+                db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in first)+")",first)
+                with patch.object(fleet.secrets,"token_hex",side_effect=[first[11][3:].lower(),"123456789abc"]):
+                    self.assertEqual(fleet.record_asset_id(db,values)[11],"JS-123456789ABC")
+                self.assertEqual(fleet.record_asset_id(db,values,first[11])[11],first[11])
+                self.assertEqual(fleet.record_asset_id(db,values,"old-hardware-serial")[11],"old-hardware-serial")
+                db.execute("INSERT INTO appliances("+cols+") VALUES("+",".join("?" for _ in values)+")",(*values[:11],"",*values[12:]))
+            with fleet.connect() as db:
+                ids=[r[0] for r in db.execute("SELECT serial FROM appliances ORDER BY id")]
+                self.assertEqual(ids[0],first[11])
+                self.assertRegex(ids[1],r"^JS-[0-9A-F]{12}$")
+                self.assertNotEqual(ids[0],ids[1])
+                page=fleet.page(db,"add")
+                self.assertNotIn('name="serial"',page)
+                self.assertEqual(page.count("<fieldset>"),4)
+                self.assertIn("data-service-select-all",page)
+                self.assertNotIn("view=settings",page)
+
     def test_registry_and_queue(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(fleet,"ROOT",Path(tmp)):
             with fleet.connect() as db:
@@ -63,6 +89,8 @@ class OriginTests(unittest.TestCase):
                 self.assertEqual(request("POST","node.example.ts.net:8795",fleet.ORIGIN),403)
                 self.assertEqual(request("POST","127.0.0.1:8795",origin),403)
                 self.assertEqual(request("GET","node.example.ts.net:8795",path="/?view=rollouts"),303)
+                self.assertEqual(request("GET","node.example.ts.net:8795",path="/?view=settings"),303)
+                self.assertEqual(request("POST","node.example.ts.net:8795",origin,path="/settings",fields="support=6&warranty=12"),404)
                 self.assertEqual(request("POST","node.example.ts.net:8795",origin,path="/bulk-update",fields="scope=all"),303)
                 self.assertEqual(request("POST","node.example.ts.net:8795",fleet.ORIGIN,path="/bulk-update",fields="scope=all"),403)
                 self.assertEqual(request("POST","node.example.ts.net:8795",origin,path="/bulk-update",fields="scope=selected"),400)

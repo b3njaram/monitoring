@@ -30,5 +30,8 @@ class DiscoveryTests(unittest.TestCase):
     def test_sections(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(fleet,"ROOT",Path(tmp)):
             with fleet.connect() as db:
-                for view,title in [("overview","Your fleet at a glance"),("appliances","Search inventory"),("discovery","Scan reachable appliances"),("overview","Update appliances"),("settings","Coverage defaults"),("add","Installed services")]:
+                for view,title in [("overview","Your fleet at a glance"),("appliances","Search inventory"),("discovery","Scan reachable appliances"),("overview","Update appliances"),("add","Installed services")]:
                     self.assertIn(title,fleet.page(db,view))
+                with self.assertRaises(ValueError):fleet.page(db,"settings")
+                db.execute("INSERT INTO fleet_settings VALUES(?,?)",("support","9"))
+                self.assertIn('name="support" type="number" value="9"',fleet.page(db,"add"))
