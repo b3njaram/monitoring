@@ -1,4 +1,4 @@
-# JobbiSoft Fleet
+# JobbiSoft Operations
 
 A private technician dashboard for sold JobbiSoft Home appliances. Python 3.10+ standard library, SQLite, no cloud subscriptions. This repository is public: never commit customer records, credentials, screenshots containing client information, database files or SSH keys.
 
@@ -233,3 +233,40 @@ stay on their original technician workstation. Owners can revoke at any time.
 Open **Overview → Appliances** (or use the **Update appliances** shortcut), select individual eligible devices or use **Update all**. The same list includes **Open**, **Edit**, reported health, support, release, storage and installed services for each appliance. Fleet queues a separate authenticated `vendor-update:all` maintenance request for each selected device. All means every currently eligible registered appliance (including unchecked ones); revoked, unauthorized, unenrolled, expired and busy agents are skipped. The existing device updater selects compatible approved application releases and verified stable vendor updates, rather than pulling arbitrary repository commits. Appliances may require local owner approval; unclaimed requests expire after 30 minutes. The activity list distinguishes pending, claimed, succeeded, failed, cancelled, rejected, expired and unknown results. An update request is not proof of installation. Exact release planning and historical verification remain under **Advanced release requests**. Signed host-management updates and reboots are separate.
 
 Software update requests use the existing enrollment and owner consent rules, without an active paid support requirement. Support/warranty dates are recorded separately and this does not extend those agreements or certify indefinite compatibility.
+
+## JobbiSoft Operations (upgrade from Fleet + Business)
+
+Fleet is now the Operations console on the same port 8795, same authentication
+and same data directory. Customers may be linked to multiple appliances; existing
+appliance/agent IDs, enrollment, reporting, update and relay authorization are
+unchanged. New priced appliances create orders automatically unless there is an
+existing unlinked order to review. The hardware quote can prefill a new order for
+confirmation. Orders, receipts, component warranties and actual order expenses
+are native records in Fleet's SQLite database. USD and MXN are reported separately.
+
+One-time migration on the existing Mac Mini, **before starting the new image**:
+
+```bash
+systemctl --user disable --now jobbi-business.service
+cd "$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' monitoring-fleet-1)"
+git pull --ff-only
+docker compose build fleet
+bash migrate-business.sh
+docker compose up -d --wait fleet
+```
+
+The migration snapshots both ledgers into a timestamped private directory in
+`~/.local/share/jobbi-business/operations-backups`. Original Business files are
+not removed. On success it imports orders, cash, component warranties and
+installation history without reactivating obsolete support workflows. Unlinked
+legacy orders remain separate until reviewed; only exact existing Fleet
+references are linked. The old ledger's totals are checked by currency. Existing
+non-Operations Business settings, support cases and sourcing history remain in
+the original backup. Import is transactional and idempotent; do not start the
+new console before initial import. If there is deliberately no Business ledger,
+use `bash migrate-business.sh --no-legacy`; otherwise supply its real path.
+
+Customer documents are non-fiscal PDFs and neither record nor initiate external
+payments. The profitability view shows recorded costs/contribution only, not
+audited accounting or tax profit. Fleet's installed-service selection and
+customer-authorized update workflow remain unchanged.

@@ -9,7 +9,7 @@ with sync_playwright() as p:
         context=browser.new_context(viewport={"width":width,"height":height},http_credentials={"username":"admin","password":os.environ["FLEET_BROWSER_PASSWORD"]})
         page=context.new_page()
         page.goto("http://127.0.0.1:8795/")
-        page.get_by_role("heading",name="Your fleet at a glance").wait_for()
+        page.get_by_role("heading",name="Your operations at a glance").wait_for()
         assert page.locator(".metric .tile-icon").count()==4
         assert page.locator(".health-overview progress").count()==3
         assert page.locator(".inventory-panel").count()==0
@@ -19,12 +19,12 @@ with sync_playwright() as p:
         assert page.locator("#appliance-updates").get_by_role("heading",name="Appliances",exact=True).is_visible()
         assert page.get_by_role("heading",name="Appliances",exact=True).count()==1
         page.locator("#language-toggle").click()
-        assert page.get_by_role("heading",name="Tu flota de un vistazo").is_visible()
+        assert page.get_by_role("heading",name="Tus operaciones de un vistazo").is_visible()
         assert page.locator("html").get_attribute("lang")=="es"
         page.reload()
-        assert page.get_by_role("heading",name="Tu flota de un vistazo").is_visible()
+        assert page.get_by_role("heading",name="Tus operaciones de un vistazo").is_visible()
         page.locator("#language-toggle").click()
-        assert page.get_by_role("heading",name="Your fleet at a glance").is_visible()
+        assert page.get_by_role("heading",name="Your operations at a glance").is_visible()
         for appearance in ("Light","Dark","Auto"):
             page.locator("#theme-toggle").click()
             assert appearance in page.locator("#theme-toggle").inner_text()
@@ -35,7 +35,7 @@ with sync_playwright() as p:
         assert page.get_by_role("link",name="Rollouts",exact=True).count()==0
         assert page.get_by_role("link",name="Settings",exact=True).count()==0
         page.goto("http://127.0.0.1:8795/?view=settings")
-        assert page.get_by_role("heading",name="Your fleet at a glance").is_visible()
+        assert page.get_by_role("heading",name="Your operations at a glance").is_visible()
         page.locator(".heading").get_by_role("link",name="Update appliances").click()
         assert page.locator("#appliance-updates").is_visible()
         assert page.evaluate("location.hash")=="#appliance-updates"
@@ -206,6 +206,50 @@ with sync_playwright() as p:
             assert revision.evaluate("el=>el.checkValidity()")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Maintenance overflow at {width}"
             page.screenshot(path=str(out/f"maintenance-{width}.png"),full_page=True)
+        # Operations pages are usable on all three widths; create a real linked
+        # sale and record payment/cost once, through the browser.
+        page.goto("http://127.0.0.1:8795/?view=customers")
+        page.get_by_role("heading",name="Customers",exact=True).first.wait_for()
+        assert page.title()=="JobbiSoft Operations"
+        for view in ("customers","orders","profitability","documents"):
+            page.goto("http://127.0.0.1:8795/?view="+view)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Operations {view} overflow at {width}"
+            page.screenshot(path=str(out/f"{view}-{width}.png"),full_page=True)
+        if width==1440:
+            page.goto("http://127.0.0.1:8795/?view=customers")
+            page.get_by_text("Add customer",exact=True).click()
+            page.locator(".ops-form input[name=name]").fill("Operations browser customer")
+            page.locator(".ops-form input[name=location]").fill("Test")
+            page.get_by_role("button",name="Save customer").click()
+            page.get_by_role("heading",name="Operations browser customer").wait_for()
+            cid=page.locator('input[name=customer_id]').input_value()
+            page.goto("http://127.0.0.1:8795/?view=orders&new=1")
+            form=page.locator('form[action="/ops/order"]')
+            form.locator('select[name=customer_id]').select_option(cid)
+            form.locator('input[name=total]').fill("100.00")
+            form.get_by_role("button",name="Save order").click()
+            page.get_by_role("heading",name="Payments").wait_for()
+            payment=page.locator('form[action="/ops/payment"]')
+            payment.locator('input[name=amount]').fill("25.00")
+            payment.get_by_role("button",name="Record payment").click()
+            page.get_by_role("heading",name="Payments").wait_for()
+            assert "USD 25.00" in page.locator(".ops-kpis").inner_text()
+            oid=page.locator('input[name=order_id]').first.input_value()
+            page.goto("http://127.0.0.1:8795/?view=profitability&order="+oid)
+            expense=page.locator('form[action="/ops/expense"]')
+            expense.locator('input[name=amount]').fill("10.00")
+            expense.get_by_role("button",name="Record expense").click()
+            page.get_by_role("heading",name="Recorded expenses").wait_for()
+            assert "USD 10.00" in page.locator(".ops-table").last.inner_text()
+            page.goto("http://127.0.0.1:8795/?view=documents&order="+oid)
+            page.get_by_role("heading",name="Customer documents").wait_for()
+            with page.expect_download() as d:
+                page.get_by_role("link",name="English",exact=True).first.click()
+            assert Path(d.value.path()).read_bytes().startswith(b"%PDF")
+            page.goto("http://127.0.0.1:8795/?view=customers")
+            page.locator("#language-toggle").click()
+            page.get_by_role("heading",name="Clientes",exact=True).first.wait_for()
+            page.locator("#language-toggle").click()
         context.close()
     browser.close()
 

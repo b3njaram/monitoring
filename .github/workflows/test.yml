@@ -10,6 +10,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: pip install reportlab==4.4.9
       - run: python -m unittest -v
       - run: docker compose config --quiet
         env:
@@ -24,7 +25,7 @@ jobs:
           docker compose up -d --build --wait
           password=$(cat /tmp/jobbi-fleet-ci/admin-password)
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8795/)" = 401
-          curl -fsS -u "admin:$password" http://127.0.0.1:8795/ | grep -q 'JobbiSoft Fleet'
+          curl -fsS -u "admin:$password" http://127.0.0.1:8795/ | grep -q 'JobbiSoft Operations'
           echo "::add-mask::$password"
           echo "FLEET_BROWSER_PASSWORD=$password" >> "$GITHUB_ENV"
       - run: pip install playwright

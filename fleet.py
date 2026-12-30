@@ -2,8 +2,9 @@
 """Private, loopback-only JobbiSoft fleet registry. No customer secrets in Git."""
 import calendar, datetime as dt, hashlib, hmac, html, http.server, json, os, re, secrets, shlex, sqlite3
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 from base64 import b64encode
+import ops_data, ops_pdf
 import fleet_sales, device_health, discovery, fleet_ui, enrollment, hardware, ssh_support, maintenance_requests, guided_ssh
 
 ROOT=Path(os.environ.get("JOBBI_FLEET_DATA",str(Path.home()/".local/share/jobbi-fleet"))).expanduser()
@@ -19,7 +20,7 @@ def allowed_origins(extra=""):
 ORIGINS=allowed_origins(os.environ.get("JOBBI_FLEET_HTTPS_ORIGIN",""))
 CSRF=secrets.token_urlsafe(32)
 SERVICES=("Jobbi Music","StreamHub","Immich","Nextcloud","Vikunja","Uptime Kuma","Vaultwarden","Soulseek","Invidious","Pi-hole","Prowlarr","Tailscale")
-def connect():
+def connect(sync_operations=True):
     db=sqlite3.connect(ROOT/"fleet.sqlite3",timeout=10)
     db.row_factory=sqlite3.Row
     db.execute("""CREATE TABLE IF NOT EXISTS appliances(
@@ -46,9 +47,12 @@ def connect():
     fleet_sales.schema(db)
     if 'removed' not in {r[1] for r in db.execute('PRAGMA table_info(appliances)')}:
         db.execute('ALTER TABLE appliances ADD COLUMN removed TEXT')
+    ops_data.schema(db)
+    db.execute("BEGIN IMMEDIATE")
     cleanup_removed_appliances(db)
     for row in db.execute("SELECT id FROM appliances WHERE removed IS NULL AND TRIM(serial)='' ").fetchall():
         db.execute("UPDATE appliances SET serial=? WHERE id=? AND TRIM(serial)=''",(new_asset_id(db),row["id"]))
+    if sync_operations:ops_data.sync_existing(db)
     db.commit()
     return db
 def new_asset_id(db):
@@ -172,7 +176,7 @@ def page(db,view="overview",params=None):
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,code,data="",headers=(),mime="text/html; charset=utf-8"):
-        raw=data.encode();self.send_response(code)
+        raw=data if isinstance(data,bytes) else data.encode();self.send_response(code)
         for k,v in [("Content-Type",mime),("Content-Length",str(len(raw))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","same-origin"),("X-Frame-Options","DENY"),("Content-Security-Policy","default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),*headers]:self.send_header(k,v)
         self.end_headers();self.wfile.write(raw)
     def allowed(self):
@@ -190,9 +194,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if parsed.path in assets:
             name,mime=assets[parsed.path]
             self.send(200,Path(__file__).with_name(name).read_text(),mime=mime);return
-        if parsed.path!="/":self.send(404);return
+        if parsed.path not in ("/","/ops/document"):self.send(404);return
         try:
             params={k:v[0] for k,v in parse_qs(parsed.query,max_num_fields=10).items() if not k.startswith("_")}
+            if parsed.path=="/ops/document":
+                with connect() as db:content,filename=ops_pdf.render(db,params,remaining)
+                self.send(200,content,[("Content-Disposition",f'attachment; filename="{filename}"')],mime="application/pdf");return
             if params.get("view")=="settings":
                 self.send(303,headers=[("Location","/?view=overview")]);return
             if params.get("view")=="rollouts":
@@ -209,10 +216,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.headers.get("Content-Type","").split(";")[0]!="application/x-www-form-urlencoded":raise ValueError()
             f=parse_qs(self.rfile.read(length).decode(),keep_blank_values=True,max_num_fields=1000 if self.path=="/bulk-update" else 50)
             if not hmac.compare_digest(f.get("csrf",[""])[0],CSRF):self.send(403);return
+            destination=None
             with connect() as db:
-                if self.path=="/save" and f.get("intent")==["draft"]:
+                if self.path.startswith("/ops/"):
+                    db.execute("BEGIN IMMEDIATE")
+                    action=self.path.removeprefix("/ops/")
+                    if action=="customer":
+                        cid=ops_data.save_customer(db,f)
+                        destination={"view":"customers","id":cid}
+                    elif action=="order":
+                        oid=ops_data.save_order(db,f)
+                        destination={"view":"orders","id":oid}
+                    elif action in ("payment","expense","warranty"):
+                        {"payment":ops_data.payment,"expense":ops_data.expense,"warranty":ops_data.warranty}[action](db,f)
+                        oid=ops_data.val(f,"order_id",64)
+                        destination={"view":"profitability","order":oid} if action=="expense" else {"view":"orders","id":oid}
+                    else:self.send(404);return
+                elif self.path=="/save" and f.get("intent")==["draft"]:
                     if f.get("id",[""])[0]:raise ValueError("Existing appliances are edited directly")
-                    keys=("client","location","contact","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias","sale_market","sale_price")
+                    keys=("client","location","contact","sold","host","ssh_user","ssh_port","key_alias","support","warranty","release","last_backup","notes","draft_alias","sale_market","sale_price","customer_id")
                     payload={}
                     for key in keys:
                         value=f.get(key,[""])[0].strip()
@@ -231,6 +253,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f.get("id",[""])[0]),))
                 elif self.path=="/save":
                     db.execute("BEGIN IMMEDIATE")
+                    selected=ops_data.val(f,"customer_id")
+                    if selected and selected!="new":
+                        customer=ops_data.customer(db,selected)
+                        f["client"]=[customer["name"]];f["contact"]=[customer["contact"]]
                     values=parse_record(f);rid=f.get("id",[""])[0]
                     cols="client,location,sold,support,warranty,host,ssh_user,ssh_port,key_alias,services,release,serial,contact,notes,consent,last_backup,updated"
                     if rid:
@@ -250,7 +276,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             enrollment.attach(db,alias,cur.lastrowid)
                             db.execute("UPDATE discovered SET state='imported',appliance=? WHERE alias=?",(cur.lastrowid,alias))
                         if f.get("form_draft",[""])[0]:db.execute("DELETE FROM registration_drafts WHERE id=?",(int(f["form_draft"][0]),))
-                    fleet_sales.save(db,int(rid) if rid else cur.lastrowid,f)
+                    aid=int(rid) if rid else cur.lastrowid
+                    if not db.execute("SELECT 1 FROM ops_orders WHERE appliance_id=?",(aid,)).fetchone():fleet_sales.save(db,aid,f)
+                    ops_data.ensure_customer(db,aid,selected)
+                    ops_data.sync_sale(db,aid)
                 elif self.path=="/bulk-update":
                     if set(f)-{"csrf","scope","appliance"} or len(f.get("scope",[]))!=1:
                         raise ValueError("Invalid update selection")
@@ -350,6 +379,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                (dt.datetime.now(dt.timezone.utc).isoformat(),ident,ident))
                     db.execute("UPDATE rollout SET status='cancelled' WHERE id=? AND status='planned'",(ident,))
                 else:self.send(404);return
+            if destination is not None:
+                self.send(303,headers=[("Location","/?"+urlencode(destination))]);return
             views={"/remove-appliance":"appliances","/hardware-search":"hardware","/save":"appliances","/scan":"discovery","/dismiss":"discovery","/queue":"overview&advanced=1#advanced-release-requests","/cancel-rollout":"overview&advanced=1#advanced-release-requests","/verify-rollout":"overview&advanced=1#advanced-release-requests","/install-rollout":"overview&advanced=1#advanced-release-requests","/reporting":"appliances","/discard-draft":"appliances","/agent-revoke":"discovery"}
             self.send(303,headers=[("Location","/?view="+views.get(self.path,"overview"))])
         except (ValueError,UnicodeError,sqlite3.Error):self.send(400,"Invalid request. Return to the dashboard and review the values.")
@@ -363,7 +394,7 @@ def main():
     if p.is_symlink() or p.stat().st_mode & 0o077:raise SystemExit("Password file must be private")
     AUTH=b"Basic "+b64encode(("admin:"+p.read_text().strip()).encode())
     with connect():pass
-    print("Fleet console:",", ".join(ORIGINS.values()),"Password file:",p,flush=True)
+    print("Operations console:",", ".join(ORIGINS.values()),"Password file:",p,flush=True)
     bind=os.environ.get("JOBBI_FLEET_BIND","127.0.0.1")
     if bind not in ("127.0.0.1","0.0.0.0"):raise SystemExit("Invalid bind address")
     http.server.ThreadingHTTPServer((bind,PORT),Handler).serve_forever()

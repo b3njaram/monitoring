@@ -308,3 +308,23 @@ button,a.button{transition:background .15s,border-color .15s}
 
 /* Installed services selection and the sale details within Coverage. */
 .installed-services-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}.installed-services-toolbar p{flex:1 1 220px;margin:0}.installed-services-toolbar button{flex:none}.sale-details{border-top:1px solid var(--line);margin-top:20px;padding-top:14px}.sale-details h3{margin:0;font-size:16px}
+
+/* Operations pages use the same Tremor-derived theme and responsive shell. */
+.shell .ops-section{min-width:0;margin:22px 0;padding:18px;border:1px solid var(--tr-line);border-radius:8px;background:var(--tr-surface)}
+.shell .ops-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:12px;margin:16px 0}
+.shell .ops-kpis article{display:flex;flex-direction:column;gap:7px;min-width:0;padding:15px;border:1px solid var(--tr-line);border-radius:7px}
+.shell .ops-kpis strong{font-size:clamp(18px,2vw,26px);letter-spacing:-.035em;overflow-wrap:anywhere}
+.shell .ops-kpis small,.shell .ops-kpis span,.shell .ops-table small{font-size:12px;color:var(--tr-muted)}
+.shell .ops-table-wrap{max-width:100%;overflow:auto;border:1px solid var(--tr-line);border-radius:7px;margin:12px 0}
+.shell .ops-table{min-width:460px}
+.shell .ops-table td{white-space:normal;overflow-wrap:anywhere}
+.shell .ops-table td small{display:block;margin-top:4px}
+.shell .ops-table tr:last-child td{border-bottom:0}
+.shell .ops-details{padding:15px;border:1px solid var(--tr-line);border-radius:8px;margin:16px 0}
+.shell .ops-details summary{cursor:pointer;font-weight:600}
+.shell .ops-form{margin:15px 0 0}
+.shell .ops-form .actions{margin-top:14px}
+.shell .ops-form textarea{width:100%;min-height:85px;resize:vertical}
+.shell .ops-section .section-head{flex-wrap:wrap;gap:8px}
+.shell .ops-section .button{margin:2px}
+@media(max-width:639px){.shell .ops-section{padding:12px}.shell .ops-kpis{grid-template-columns:1fr}.shell .ops-form .fields{grid-template-columns:1fr}.shell .ops-section .section-head .actions{margin-left:0}}

@@ -1,6 +1,7 @@
 """Server-rendered responsive Fleet workspace; no external assets."""
 import html, json, re, datetime as dt
 from urllib.parse import urlencode
+import ops_ui
 import discovery, device_health, hardware, ssh_support, maintenance_requests
 
 def e(x):return html.escape(str(x),quote=True)
@@ -86,13 +87,19 @@ def form(db,csrf,services,row=None,draft=None,manual=None):
     market=sale["market"] if sale else values.get("sale_market","")
     price=f'{sale["total"]//100}.{sale["total"]%100:02d}' if sale else values.get("sale_price","")
     options="".join(f'<option value="{code}" {"selected" if code==market else ""}>{label}</option>' for code,label in (("","Not priced"),("MX","MXN"),("US","USD")))
-    sale_details=f'<div class="sale-details"><div class="section-head"><h3>Sale details</h3></div><p class="muted">Leave blank if not yet priced.</p><div class="fields"><label class="field"><span>Sale currency</span><select name="sale_market">{options}</select></label><label class="field"><span>Agreed sale price</span><input type="number" name="sale_price" min="0.01" max="999999999" step="0.01" value="{e(price)}"></label></div></div>'
+    linked_order=db.execute("SELECT id,market,total FROM ops_orders WHERE appliance_id=?",(row["id"],)).fetchone() if row else None
+    sale_details=f'<div class="sale-details"><div class="section-head"><h3>Sale details</h3></div><p class="muted">Saving an agreed price creates a linked order unless an existing order needs review.</p><div class="fields"><label class="field"><span>Sale currency</span><select name="sale_market">{options}</select></label><label class="field"><span>Agreed sale price</span><input type="number" name="sale_price" min="0.01" max="999999999" step="0.01" value="{e(price)}"></label></div></div>'
+    if linked_order:
+        sale_details='<div class="sale-details"><h3>Sale details</h3><p>'+ops_ui.money(linked_order["total"],linked_order["market"])+'</p>'+link("Open order","orders",id=linked_order["id"])+'</div>'
     groups=[
         ("01","Customer & appliance","Identify the customer and their hardware.",[("client","Client name","","text",True),("location","Location","","text",True),("contact","Contact","","text",False),("sold","Date sold",dt.date.today().isoformat() if not draft else "","date",True)]),
         ("02","Remote access","Use a private DNS name or approved SSH alias. Never enter a password or private key.",[("host","Private SSH hostname / alias","","text",False),("ssh_user","SSH username","jobbi","text",True),("ssh_port","SSH port",22,"number",True),("key_alias","Local SSH key filename","","text",False)]),
         ("03","Coverage & software","Set the actual agreement dates and current installed version.",[("support","Free service months",defaults["support"],"number",True),("warranty","Warranty months",defaults["warranty"],"number",True),("release","Installed release","","text",False),("last_backup","Last verified backup","","date",False)])]
     for num,title,desc,fields in groups:
         a.append(f'<fieldset><legend><span class="step">{num}</span> {e(title)}</legend><p class="muted">{e(desc)}</p><div class="fields">')
+        if num=="01":
+            mapped=db.execute("SELECT customer_id FROM ops_appliance_customers WHERE appliance_id=?",(row["id"],)).fetchone() if row else None
+            a.append(ops_ui.customer_selector(db,mapped[0] if mapped else values.get("customer_id","")))
         for k,label,d,kind,req in fields:a.append(field(k,label,get(k,d),kind,req))
         if num=="02":a.append(f'<label class="consent wide"><input name="consent" type="checkbox" value="yes" {"checked" if get("consent") else ""}><span>Customer has explicitly authorized remote support and update planning.</span></label>')
         a.append('</div>')
@@ -189,15 +196,16 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
     stats=[health(reports.get(r["id"])) for r in rows]
     updates=sum(bool(d and d.get("updates")=="review_available") for d,_,_ in stats)
     attention=sum(t=="warning" for _,_,t in stats)
-    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("discovery","Discovery","◎"),("hardware","Hardware","▦")]
+    nav=[("overview","Overview","◈"),("appliances","Appliances","▣"),("customers","Customers","♙"),("orders","Orders","▤"),("profitability","Profitability","◫"),("documents","Documents","▧"),("discovery","Discovery","◎"),("hardware","Hardware","▦")]
     nav_icons={'overview': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M19 21H5C4.44772 21 4 20.5523 4 20V11L1 11L11.3273 1.6115C11.7087 1.26475 12.2913 1.26475 12.6727 1.6115L23 11L20 11V20C20 20.5523 19.5523 21 19 21ZM6 19H18V9.15745L12 3.7029L6 9.15745V19Z"></path></svg>', 'appliances': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M5 11H19V5H5V11ZM21 4V20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V4C3 3.44772 3.44772 3 4 3H20C20.5523 3 21 3.44772 21 4ZM19 13H5V19H19V13ZM7 15H10V17H7V15ZM7 7H10V9H7V7Z"></path></svg>', 'discovery': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12.5065 3.62326L11.4835 5.39501C8.57378 4.51629 5.96968 4.94531 5.07207 6.50001C3.89477 8.53915 5.86239 12.1524 9.75027 14.3971C13.6382 16.6418 17.7512 16.5392 18.9285 14.5C19.8261 12.9453 18.8956 10.4756 16.6797 8.39501L17.7026 6.62326C20.7847 9.33196 22.1654 12.8934 20.6605 15.5C18.8003 18.7221 13.4717 18.8551 8.75027 16.1292C4.0289 13.4033 1.47976 8.72208 3.34002 5.50001C4.84492 2.89344 8.61964 2.30849 12.5065 3.62326ZM15.8842 1.77277L17.6163 2.77277L12.6163 11.433L10.8842 10.433L15.8842 1.77277ZM6.73233 20H17.0003V22H5.01761C4.94008 22.0014 4.86194 21.9938 4.78481 21.9768C4.77025 21.9735 4.7558 21.97 4.74147 21.9662C4.6589 21.944 4.57784 21.9108 4.50028 21.866C4.47106 21.8492 4.44301 21.831 4.41616 21.8118C4.30161 21.7292 4.20524 21.623 4.1342 21.5003C4.06328 21.3772 4.01939 21.2404 4.00518 21.0997C4.00446 21.0924 4.00381 21.085 4.00325 21.0777C3.98786 20.883 4.02924 20.6819 4.13425 20.5L6.38425 16.6029L8.1163 17.6029L6.73233 20Z"></path></svg>', 'hardware': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M4.50772 2.87597C4.57028 2.37554 4.99568 2 5.5 2H18.5C19.0043 2 19.4297 2.37554 19.4923 2.87597L20.9923 14.876C20.9974 14.9171 21 14.9585 21 15V21C21 21.5523 20.5523 22 20 22H4C3.44772 22 3 21.5523 3 21V15C3 14.9585 3.00258 14.9171 3.00772 14.876L4.50772 2.87597ZM6.38278 4L5.13278 14H18.8672L17.6172 4H6.38278ZM19 16H5V20H19V16ZM15 17H17V19H15V17ZM13 17H11V19H13V17Z"></path></svg>', 'rollouts': '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12 12.5858L16.2426 16.8284L14.8284 18.2426L13 16.415V22H11V16.413L9.17157 18.2426L7.75736 16.8284L12 12.5858ZM12 2C15.5934 2 18.5544 4.70761 18.9541 8.19395C21.2858 8.83154 23 10.9656 23 13.5C23 16.3688 20.8036 18.7246 18.0006 18.9776L18.0009 16.9644C19.6966 16.7214 21 15.2629 21 13.5C21 11.567 19.433 10 17.5 10C17.2912 10 17.0867 10.0183 16.8887 10.054C16.9616 9.7142 17 9.36158 17 9C17 6.23858 14.7614 4 12 4C9.23858 4 7 6.23858 7 9C7 9.36158 7.03838 9.7142 7.11205 10.0533C6.91331 10.0183 6.70879 10 6.5 10C4.567 10 3 11.567 3 13.5C3 15.2003 4.21241 16.6174 5.81986 16.934L6.00005 16.9646L6.00039 18.9776C3.19696 18.7252 1 16.3692 1 13.5C1 10.9656 2.71424 8.83154 5.04648 8.19411C5.44561 4.70761 8.40661 2 12 2Z"></path></svg>'}
     current="appliances" if view in ("device","edit","add") else view
-    body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Fleet</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Fleet</strong></span></a><nav aria-label="Main navigation">']
+    body=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobbiSoft Operations</title><link rel="stylesheet" href="/fleet.css"><script src="/fleet.js" defer></script></head><body><div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="logo">J</span><span>JobbiSoft<strong>Operations</strong></span></a><nav aria-label="Main navigation">']
     for key,label,icon in nav:
         if key=='overview':body.append('<div class="nav-group-label">Operations</div>')
-        if key=='hardware':body.append('<div class="nav-group-label">Tools</div>')
-        body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{nav_icons[key]}</span>{label}</a>')
-    body.append('</nav></aside><main><header class="top"><div class="fleet-location"><strong>JobbiSoft Fleet</strong><span aria-hidden="true">/</span><span>'+e(next((label for key,label,_ in nav if key==current),"Appliances"))+'</span></div><div class="top-right"><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
+        if key=='customers':body.append('<div class="nav-group-label">Business</div>')
+        if key=='discovery':body.append('<div class="nav-group-label">Tools</div>')
+        body.append(f'<a href="{e(url(key))}" {"aria-current=page" if key==current else ""}><span class="nav-icon" aria-hidden="true">{nav_icons.get(key,e(icon))}</span>{label}</a>')
+    body.append('</nav></aside><main><header class="top"><div class="fleet-location"><strong>JobbiSoft Operations</strong><span aria-hidden="true">/</span><span>'+e(next((label for key,label,_ in nav if key==current),"Appliances"))+'</span></div><div class="top-right"><button type="button" id="theme-toggle" class="secondary" aria-label="Change appearance">Appearance: Auto</button></div></header>')
     def heading(k,title,desc,actions=""):
         body.append(f'<div class="heading"><div><div class="eyebrow">{e(k)}</div><h1>{e(title)}</h1><p>{e(desc)}</p></div><div class="actions">{actions}</div></div>')
     def empty(title,desc,action=""):
@@ -251,11 +259,23 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
         body.append('</section>')
         body.append("</details>")
     if view=="overview":
-        heading("FLEET / OVERVIEW","Your fleet at a glance","Manage appliances, customer coverage and software releases.",update_link()+link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
+        heading("FLEET / OVERVIEW","Your operations at a glance","Manage appliances, customer orders, payments and software releases.",update_link()+link("Discover appliances","discovery")+link("+ Add appliance","add","primary"))
         body.append('<div class="metrics">'+metric("Registered appliances",len(rows),f"{len(drafts)} discovery drafts","▣","blue")+metric("Active support plans",active,"Based on sale date","✓","good")+metric("Updates reported",updates,"From received health reports","↗","purple")+metric("Needs attention",attention,"Warnings or stale reports","!","warning" if attention else "good")+'</div>')
         body.append('<div class="overview-insights">'+fleet_health_overview(stats)+'<section class="overview-workflows"><div><h2>Discovery activity</h2><p class="muted">'+e((latest["state"]+" · "+latest["created"]) if latest else "No discovery scan yet")+'</p>'+link("Open discovery","discovery")+'</div><div><h2>Software updates</h2><p class="muted">Request the latest compatible updates for your appliances.</p><a class="button secondary" href="#appliance-update-activity">Update activity</a></div></section></div>')
+        body.append(ops_ui.finance_summary(db))
         body.append(update_panel(db,csrf,params,rows,reports,remaining))
         legacy_updates()
+    elif view in ("customers","orders","profitability","documents"):
+        title,desc={
+          "customers":("Customers","Manage customers and their linked appliances and orders."),
+          "orders":("Orders & warranty","Manage sales, payments, delivery and coverage."),
+          "profitability":("Profitability","Track recorded revenue and actual costs in each currency."),
+          "documents":("Documents","Create customer quotations, receipts and warranty documents.")
+        }[view]
+        actions=link("New order","orders","primary",new=1) if view=="orders" and not params.get("id") else ""
+        if params.get("id") or params.get("order"):actions+=link("Back",view)
+        heading("OPERATIONS",title,desc,actions)
+        body.append(ops_ui.render(db,view,csrf,params,remaining))
     elif view=="appliances":
         heading("FLEET / INVENTORY","Appliances","Search your customer inventory and manage individual servers.",link("+ Add appliance","add","primary"))
         q=params.get("q","")[:150].strip();status=params.get("status","all")
@@ -393,6 +413,10 @@ def render(db,csrf,services,remaining,ssh_command,view="overview",params=None):
             body.append("</div>")
         else:body.append('<p class="notice warning">Customer support authorization and enrollment required.</p>')
         body.append('</section>'+section_start('health','Health & reporting','♥','good')+chip(label,tone)+'<p>'+e(device_health.summary(reports.get(r["id"])))+'</p><p class="muted">Last manually verified backup: '+e(r["last_backup"] or "Unknown")+'</p><form class="reporting" method="post" action="/reporting">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="consent"><input type="checkbox" name="health_consent" value="yes"><span>Customer explicitly authorizes health reporting</span></label><div class="actions"><button name="action" value="issue" class="primary">Issue / rotate token</button><button name="action" value="revoke" class="danger">Revoke reporting</button></div></form></section>'+section_start('customer','Customer details','▤','blue')+'<p>'+e(r["contact"] or "No contact recorded")+'</p><div class="chips">'+"".join(service_chip(s) for s in r["services"].split(", ") if s)+'</div><p class="notes-text">'+e(r["notes"] or "No notes yet.")+'</p></section>')
+        customer=db.execute("SELECT customer_id FROM ops_appliance_customers WHERE appliance_id=?",(r["id"],)).fetchone()
+        sale=db.execute("SELECT id FROM ops_orders WHERE appliance_id=?",(r["id"],)).fetchone()
+        if customer:
+            body.append('<div class="actions">'+link("Customer record","customers",id=customer[0])+(link("Open order","orders",id=sale[0]) if sale else "")+'</div>')
         body.append(section_start('remove','Remove appliance','−','danger','danger-zone')+'<p class="muted">Remove from active Fleet, revoke reporting and agent credentials, release Fleet SSH reservations, and cancel pending maintenance and updates. Historical records remain private. This does not remove files or services on the appliance or revoke keys on a separate SSH relay; revoke relay access separately if configured.</p><form method="post" action="/remove-appliance">'+form_token(csrf)+f'<input type="hidden" name="id" value="{r["id"]}"><label class="field"><span>Type REMOVE to confirm</span><input name="confirm" required pattern="REMOVE" autocomplete="off"></label><button class="danger">Remove appliance</button></form></section>')
     elif view=="hardware":
         heading("FLEET / PROCUREMENT","Hardware sourcing","Search previous Jobbi hardware reports and request fresh supplier listings.")

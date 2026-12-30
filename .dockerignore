@@ -16,3 +16,8 @@
 !fleet_ssh_cli.py
 !guided_ssh.py
 !guided_ssh_cli.py
+
+!ops_data.py
+!ops_ui.py
+!ops_import.py
+!ops_pdf.py

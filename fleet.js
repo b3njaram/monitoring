@@ -38,19 +38,20 @@ if(quoteInput&&pasteQuote)pasteQuote.addEventListener('click',async()=>{const st
 const finalQuote=document.getElementById('final-quote');
 if(finalQuote){
  const el=id=>document.getElementById('final-'+id),fields=['computer','drive','qty','extra','currency','support','market'];
- let quoteText='';
+ let quoteText='',orderDraft=null;
  function cents(id){const input=el(id);if(input.value.trim()===''||!input.checkValidity())return null;return Math.round(Number(input.value)*100)}
  function renderFinal(){
   const cur=el('currency').value,fmt=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:cur,currencyDisplay:'code'}).format(n/100);
   const computer=cents('computer'),drive=cents('drive'),extra=cents('extra'),qty=el('qty').value!==''&&el('qty').checkValidity()?Number(el('qty').value):null;
   const market=el('market').value,fx=market==='MX'?(cur==='USD'?1/18:1):(cur==='MXN'?18:1),annual=market==='MX'?119900:9900;
   const fee=Math.round(((market==='MX'?299900:24900)+(el('support').value==='12'?annual/2:0))*fx);
-  el('service').textContent=fmt(fee);el('annual').textContent=fmt(Math.round(annual*fx));quoteText='';
+  el('service').textContent=fmt(fee);el('annual').textContent=fmt(Math.round(annual*fx));quoteText='';orderDraft=null;el('order').disabled=true;
   if(computer===null||extra===null||qty===null||(qty>0&&drive===null)){for(const k of ['hardware','markup','total'])el(k).textContent='—';el('copy').disabled=true;el('output').hidden=true;return}
   const hw=computer+(drive??0)*qty+extra,markup=Math.round(hw*12/100),total=hw+markup+fee;
   for(const [k,n] of [['hardware',hw],['markup',markup],['total',total]])el(k).textContent=fmt(n);
   quoteText=['JobbiSoft Home — final quote (subject to stock and written terms)',el('spec').textContent,'Complete computer: '+fmt(computer),'Data drives: '+qty+' × '+fmt(drive??0),'Acquisition shipping, taxes and other costs: '+fmt(extra),'Hardware subtotal: '+fmt(hw),'Hardware markup: '+fmt(markup),'Installation + '+el('support').value+' months limited support: '+fmt(fee),'Total: '+fmt(total),'Applicable customer sales tax or delivery is separate. Warranty and coverage confirmed in writing.'].join('\n');
-  el('copy').disabled=!el('confirm').checked;el('output').hidden=true;
+  orderDraft={market:cur==='USD'?'US':'MX',total:(total/100).toFixed(2),months:el('support').value,note:quoteText};
+  el('copy').disabled=!el('confirm').checked;el('order').disabled=!el('confirm').checked;el('output').hidden=true;
  }
  for(const k of fields)el(k).addEventListener('input',()=>{el('confirm').checked=false;el('status').textContent='';if(k==='computer'||k==='drive')el(k+'-source').textContent='Manual cost';if(k==='currency'){for(const n of ['computer','drive','extra'])el(n).value='';for(const n of ['computer','drive'])el(n+'-source').textContent='';el('status').textContent='Currency changed; reselect listings or enter costs in the new currency.'}renderFinal()});
  el('confirm').addEventListener('change',renderFinal);
@@ -61,7 +62,13 @@ if(finalQuote){
   el('confirm').checked=false;el('status').textContent='Listing price added. Verify options, quantities and shipping.';renderFinal();finalQuote.scrollIntoView({block:'start'});
  });
  el('copy').addEventListener('click',async()=>{if(!quoteText||!el('confirm').checked)return;el('output').value=quoteText;try{await navigator.clipboard.writeText(quoteText);el('status').textContent='Final quote copied.'}catch{el('output').hidden=false;el('output').focus();el('output').select();el('status').textContent='Select and copy the final quote text.'}});
+ el('order').addEventListener('click',()=>{if(!orderDraft||!el('confirm').checked)return;try{sessionStorage.setItem('jobbi-order-draft',JSON.stringify(orderDraft));location.href='/?view=orders&new=1&quote=1'}catch{el('status').textContent='Copy the quote and create an order manually.'}});
  renderFinal();
+}
+
+// Populate the order form for review, never save a quote automatically.
+if(new URLSearchParams(location.search).get('quote')==='1'){
+ try{const d=JSON.parse(sessionStorage.getItem('jobbi-order-draft')),f=document.querySelector('.ops-form[action="/ops/order"]');if(d&&f&&f.elements.total){for(const k of ['market','total','months','note'])f.elements[k].value=d[k];sessionStorage.removeItem('jobbi-order-draft')}}catch{}
 }
 
 for(const icon of document.querySelectorAll('.markup-info-icon')){icon.addEventListener('click',()=>icon.focus());icon.addEventListener('keydown',event=>{if(event.key==='Escape')icon.blur()})}
@@ -112,14 +119,34 @@ for(const form of document.querySelectorAll('.maintenance-form')){
   updateFields();
 }
 
+// A linked customer is canonical; allow free entry only for a new customer.
+for(const select of document.querySelectorAll('[data-customer-select]')){
+ const form=select.form,name=form.elements.client,contact=form.elements.contact;
+ function sync(){const opt=select.selectedOptions[0],linked=!!opt?.dataset.name;
+   name.readOnly=contact.readOnly=linked;
+   if(linked){name.value=opt.dataset.name;contact.value=opt.dataset.contact||'';}
+ }
+ select.addEventListener('change',sync);sync();
+}
+for(const form of document.querySelectorAll('.ops-form')){
+ let pending=false;
+ form.addEventListener('submit',event=>{if(pending){event.preventDefault();return}pending=true;});
+}
 // Spanish presentation is local to the browser. Never translate form values,
 // customer records, command output, release identifiers or signed payloads.
 (()=>{
  const labels={
+  'Business':'Negocio','Customers':'Clientes','Orders':'Pedidos','Profitability':'Rentabilidad','Documents':'Documentos','Orders & warranty':'Pedidos y garantía','JobbiSoft Operations':'JobbiSoft Operations','Sales and payments':'Ventas y pagos','Net received':'Neto recibido','Outstanding':'Pendiente','Open order':'Abrir pedido','Open appliance':'Abrir equipo','New order':'Nuevo pedido','Customer record':'Registro de cliente','New customer':'Nuevo cliente','Create separate customer':'Crear cliente independiente','Save customer':'Guardar cliente','Add customer':'Añadir cliente','Customer':'Cliente','Choose customer':'Selecciona cliente','Search customers':'Buscar clientes','Search orders':'Buscar pedidos','No records yet.':'Aún no hay registros.','Contact':'Contacto','Location':'Ubicación','Asset':'Equipo','Support ends':'Fin de soporte','Warranty ends':'Fin de garantía','Opened':'Fecha de apertura','Agreed total':'Total acordado','Agreed':'Acordado','Received':'Recibido','Status':'Estado','Order status':'Estado del pedido','Link appliance (optional)':'Vincular equipo (opcional)','No appliance selected':'Sin equipo seleccionado','Delivery date':'Fecha de entrega','Hardware condition':'Condición del equipo','Quoted':'Cotizado','Accepted':'Aceptado','Procurement':'Adquisición','Installing':'Instalando','Delivered':'Entregado','Cancelled':'Cancelado','New':'Nuevo','Refurbished':'Reacondicionado','Notes':'Notas','Save order':'Guardar pedido','Order details':'Detalles del pedido','Payment type':'Tipo de pago','Deposit':'Anticipo','Balance':'Saldo','Refund':'Reembolso','Amount':'Importe','Date':'Fecha','Type':'Tipo','Payments':'Pagos','Record payment':'Registrar pago','Component warranties':'Garantías de componentes','Component':'Componente','Provider':'Proveedor','Expires':'Vence','Save warranty':'Guardar garantía','Recorded expenses':'Gastos registrados','Record actual cost':'Registrar costo real','Record expense':'Registrar gasto','Order contribution':'Contribución por pedido','Estimated contribution':'Contribución estimada','Recorded costs':'Costos registrados','Net received less recorded expenses':'Neto recibido menos gastos registrados','Cost category':'Categoría de costo','Choose order':'Seleccionar pedido','Costs':'Costos','Cost':'Costo','Labor':'Mano de obra','Shipping':'Envío','Overhead':'Gastos generales','Fees':'Comisiones','Other':'Otros','Customer documents':'Documentos del cliente','Quotation':'Cotización','Warranty summary':'Resumen de garantía','Delivery acceptance':'Aceptación de entrega','Document':'Documento','Orders to link':'Pedidos por vincular','Create order from quote':'Crear pedido desde cotización',
+  'Saving an agreed price creates a linked order unless an existing order needs review.':'Guardar el precio acordado crea un pedido vinculado, salvo si hay un pedido pendiente de vincular.',
+  'Manage customers and their linked appliances and orders.':'Administra clientes y sus equipos y pedidos vinculados.',
+  'Manage sales, payments, delivery and coverage.':'Administra ventas, pagos, entregas y cobertura.',
+  'Track recorded revenue and actual costs in each currency.':'Consulta ingresos y costos reales por moneda.',
+  'Create customer quotations, receipts and warranty documents.':'Crea cotizaciones, recibos y documentos de garantía.',
+
   'Select all':'Seleccionar todos','Deselect all':'Deseleccionar todos','Leave blank if not yet priced.':'Deja en blanco si aún no hay precio.',
   'JobbiSoft / Management console':'JobbiSoft / Consola de administración','Actions':'Acciones','Installed services':'Servicios instalados','Not reporting':'Sin reportes','No asset ID':'Sin identificador',
   'WORKSPACE':'ESPACIO DE TRABAJO','Main navigation':'Navegación principal','Overview':'Resumen','Appliances':'Equipos','Discovery':'Detección','Hardware':'Hardware','Rollouts':'Despliegues','Settings':'Ajustes',
-  'Sale details':'Datos de venta','Sale currency':'Moneda de venta','Agreed sale price':'Precio de venta acordado','Not priced':'Sin precio','Business creates the linked order automatically when an agreed price is entered. Leave blank if not yet priced.':'Business crea el pedido vinculado automáticamente al ingresar el precio acordado. Deja en blanco si aún no hay precio.','Operations':'Operaciones','Tools':'Herramientas','Customer inventory':'Inventario de clientes','Management console':'Consola de administración','Your fleet at a glance':'Tu flota de un vistazo','Manage appliances, customer coverage and software releases.':'Administra equipos, cobertura de clientes y versiones de software.',
+  'Sale details':'Datos de venta','Sale currency':'Moneda de venta','Agreed sale price':'Precio de venta acordado','Not priced':'Sin precio','Business creates the linked order automatically when an agreed price is entered. Leave blank if not yet priced.':'Business crea el pedido vinculado automáticamente al ingresar el precio acordado. Deja en blanco si aún no hay precio.','Operations':'Operaciones','Tools':'Herramientas','Customer inventory':'Inventario de clientes','Management console':'Consola de administración','Your operations at a glance':'Tus operaciones de un vistazo','Manage appliances, customer orders, payments and software releases.':'Administra equipos, cobertura de clientes y versiones de software.',
   'FLEET / OVERVIEW':'FLOTA / RESUMEN','FLEET / INVENTORY':'FLOTA / INVENTARIO','FLEET / APPLIANCE':'FLOTA / EQUIPO','FLEET / CONFIGURATION':'FLOTA / CONFIGURACIÓN','FLEET / DISCOVERY':'FLOTA / DETECCIÓN','FLEET / PROCUREMENT':'FLOTA / COMPRAS','FLEET / RELEASES':'FLOTA / VERSIONES',
   'Discover appliances':'Detectar equipos','+ Add appliance':'+ Añadir equipo','Add appliance':'Añadir equipo','Add first appliance':'Añadir primer equipo','Edit appliance':'Editar equipo','Registered appliances':'Equipos registrados','Active support plans':'Planes de soporte activos','Updates reported':'Actualizaciones reportadas','Needs attention':'Requiere atención',
   'Based on sale date':'Según fecha de venta','From received health reports':'Según reportes recibidos','Warnings or stale reports':'Alertas o reportes antiguos','Recent customer records and reported health.':'Registros recientes y estado de los equipos.','View all':'Ver todos','Open':'Abrir','Edit':'Editar','Support':'Soporte','Warranty':'Garantía','Release':'Versión','Storage free':'Espacio libre','Recent report':'Reporte reciente','Discovery activity':'Actividad de detección','No discovery scan yet':'Aún no hay búsquedas de equipos','Open discovery':'Abrir detección','Release management':'Gestión de versiones','Plan approved updates without executing remote commands.':'Planifica actualizaciones sin ejecutar comandos remotos.','Open rollouts':'Abrir despliegues',
@@ -139,8 +166,8 @@ for(const form of document.querySelectorAll('.maintenance-form')){
  function translate(root=document.body){
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;
   while((node=walker.nextNode())){
-   const parent=node.parentElement;if(!parent||parent.closest('script,style,code,pre,textarea,#language-toggle'))continue;
-   if(!parent.closest('nav,header,button,label,option,legend,summary,.eyebrow,.nav-label,.sidebar-foot,footer,.metric,.heading,.section-head,.wizard-progress,.empty,p.muted,.update-panel,.overview-workflows,.legacy-updates'))continue;
+   const parent=node.parentElement;if(!parent||parent.closest('script,style,code,pre,textarea,#language-toggle,[data-no-translate]'))continue;
+   if(!parent.closest('nav,header,button,label,option,legend,summary,.eyebrow,.nav-label,.sidebar-foot,footer,.metric,.heading,.section-head,.wizard-progress,.empty,p.muted,.update-panel,.overview-workflows,.legacy-updates,.ops-kpis,.ops-table th'))continue;
    if(parent.closest('.update-client,.update-history .history strong')||parent.closest('option:not([value])')||new URLSearchParams(location.search).get('view')==='device'&&parent.closest('.heading h1,.heading p'))continue;
    const raw=node.nodeValue.trim();const previous=original.get(node);const source=previous&&(raw===previous||raw===labels[previous])?previous:raw;
    if(!Object.hasOwn(labels,source))continue;original.set(node,source);
